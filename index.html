@@ -11,8 +11,8 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <title>FLUXBOX FB-2084 — Groove system</title>
-    <link rel="stylesheet" href="./styles.css?v=16">
-    <script type="module" src="./app.js?v=16"></script>
+    <link rel="stylesheet" href="./styles.css?v=17">
+    <script type="module" src="./app.js?v=17"></script>
   </head>
   <body>
     <main class="machine" aria-label="FLUXBOX FB-2084 groovebox">
@@ -111,6 +111,7 @@
         <div class="section-heading">
           <div><p class="eyebrow">01 — PATRÓN · 8 PISTAS / <span id="step-count-value">16</span> PASOS</p><h2>Secuenciador</h2></div>
           <div class="sequence-tools">
+            <div class="sequence-setup-tools">
             <label class="step-length-control" for="step-count"><span>LONGITUD</span>
               <select id="step-count" aria-label="Longitud del patrón">
                 <option value="16">16 PASOS</option>
@@ -163,12 +164,20 @@
             </label>
             <button class="utility-button" id="apply-track-utility" type="button" aria-label="Aplicar utilidad de pista">APLICAR</button>
             <button class="utility-button" id="duplicate-pattern" type="button" aria-label="Duplicar el patrón en el siguiente bloque">×2 PATRÓN</button>
-            <div class="sequence-legend"><span><i class="legend-on"></i>ACTIVO</span><span><i class="legend-accent"></i>ACENTO</span></div>
-            <button class="randomize-button" id="randomize-pattern" type="button">ALEATORIO</button>
-            <button class="accent-mode" id="accent-mode" type="button" aria-pressed="false">EDITAR ACENTOS</button>
-            <button class="export-button" id="export-wav" type="button">EXPORTAR WAV</button>
-            <a class="download-link" id="download-wav" hidden>GUARDAR WAV</a>
-            <button class="share-button" id="share-wav" type="button" hidden>COMPARTIR</button>
+            <button class="utility-button" id="track-mixer-open" type="button" aria-haspopup="dialog" aria-controls="track-mixer-dialog">MIXER</button>
+            </div>
+            <div class="sequence-action-tools">
+              <div class="sequence-action-primary">
+                <div class="sequence-legend"><span><i class="legend-on"></i>ACTIVO</span><span><i class="legend-accent"></i>ACENTO</span></div>
+                <button class="randomize-button" id="randomize-pattern" type="button">ALEATORIO</button>
+                <button class="accent-mode" id="accent-mode" type="button" aria-pressed="false">EDITAR ACENTOS</button>
+              </div>
+              <div class="sequence-export-tools" role="group" aria-label="Exportación de audio">
+                <button class="export-button" id="export-wav" type="button">EXPORTAR WAV</button>
+                <a class="download-link" id="download-wav" hidden>GUARDAR WAV</a>
+                <button class="share-button" id="share-wav" type="button" hidden>COMPARTIR</button>
+              </div>
+            </div>
           </div>
         </div>
         <div class="pattern-bank-bar" role="group" aria-label="Bancos de patrones y modo canción">
@@ -351,6 +360,21 @@
             <button class="patch-randomize-button" id="randomize-patch" type="button">ALEATORIO</button>
             <button class="patch-reset-button" id="reset-patch" type="button">RESTAURAR</button>
             <button class="patch-apply-button" id="apply-patch" type="button">LISTO</button>
+          </footer>
+        </div>
+      </dialog>
+
+      <dialog class="track-mixer-dialog" id="track-mixer-dialog" aria-labelledby="track-mixer-title">
+        <div class="track-mixer-shell">
+          <header class="track-mixer-header">
+            <div><p class="eyebrow">FLUXBOX FB-2084 · CANALES</p><h2 id="track-mixer-title">MEZCLADOR</h2></div>
+            <button class="patch-close" id="close-track-mixer" type="button" aria-label="Cerrar mezclador">×</button>
+          </header>
+          <div class="track-mixer-columns" aria-hidden="true"><span>PISTA</span><span>NIVEL</span><span>PAN</span><span>ENVÍO DLY</span></div>
+          <div class="track-mixer-controls" id="track-mixer-controls"></div>
+          <footer class="track-mixer-footer">
+            <small>NIVEL 100% · CENTRO PAN · ENVÍO POST-FADER</small>
+            <button class="utility-button" id="reset-track-mixer" type="button">RESET MEZCLA</button>
           </footer>
         </div>
       </dialog>

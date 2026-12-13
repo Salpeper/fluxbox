@@ -278,6 +278,7 @@ let playing = false;
 let accentMode = false;
 let loopActive = false;
 let runBus = null;
+let trackRunBuses = [];
 let soloTrack = null;
 let trackClipboard = null;
 let selectedStep = { trackIndex: 0, step: 0 };
@@ -297,6 +298,19 @@ function makeNotes() {
 
 function makeStepValues(value) {
   return TRACKS.map(() => Array(MAX_STEP_COUNT).fill(value));
+}
+
+function makeTrackMix() {
+  return TRACKS.map(() => ({ volume: 100, pan: 0, delaySend: 100 }));
+}
+
+function validTrackMix(value) {
+  return Array.isArray(value)
+    && value.length === TRACKS.length
+    && value.every((channel) => channel && typeof channel === "object"
+      && Number.isFinite(channel.volume) && channel.volume >= 0 && channel.volume <= 100
+      && Number.isFinite(channel.pan) && channel.pan >= -100 && channel.pan <= 100
+      && Number.isFinite(channel.delaySend) && channel.delaySend >= 0 && channel.delaySend <= 100);
 }
 
 function validStepValues(matrix, min, max) {
@@ -350,6 +364,7 @@ function presetState(presetName = "discoteque") {
     ratchets: makeStepValues(1),
     gateLengths: makeStepValues(100),
     notes: makeNotes(),
+    trackMix: makeTrackMix(),
     mutes: TRACKS.map(() => false),
     trackVoices: TRACKS.map((track) => track.voice),
     soundPatches: createSoundPatches(),
@@ -398,6 +413,7 @@ function restoreState() {
       || (saved.probabilities !== undefined && !validStepValues(saved.probabilities, 0, 100))
       || (saved.ratchets !== undefined && !validStepValues(saved.ratchets, 1, 4))
       || (saved.gateLengths !== undefined && !validStepValues(saved.gateLengths, MIN_GATE, 100))
+      || (saved.trackMix !== undefined && !validTrackMix(saved.trackMix))
       || (saved.mutes !== undefined && (!Array.isArray(saved.mutes) || saved.mutes.length !== TRACKS.length))
       || typeof saved.master !== "object" || typeof saved.effects !== "object" || typeof saved.noise !== "object") {
       throw new Error("El estado guardado no coincide con FLUXBOX v1.");
@@ -419,6 +435,7 @@ function restoreState() {
     restored.ratchets = saved.ratchets ? saved.ratchets.map((row) => [...row]) : makeStepValues(1);
     restored.gateLengths = saved.gateLengths ? saved.gateLengths.map((row) => [...row]) : makeStepValues(100);
     restored.notes = saved.notes ? saved.notes.map((row) => [...row]) : makeNotes();
+    restored.trackMix = saved.trackMix ? saved.trackMix.map((channel) => ({ ...channel })) : makeTrackMix();
     restored.mutes = TRACKS.map(() => false);
     restored.key = Number.isInteger(saved.key) && saved.key >= 0 && saved.key < KEY_NAMES.length
       ? saved.key
@@ -978,12 +995,25 @@ function createAudioEngine(context = null) {
   const delay = context.createDelay(2.5);
   const delayFeedback = context.createGain();
   const delayWet = context.createGain();
-  inputBus.connect(delaySend);
+  liveBus.connect(delaySend);
   delaySend.connect(delay);
   delay.connect(delayFeedback);
   delayFeedback.connect(delay);
   delay.connect(delayWet);
   delayWet.connect(pumpGain);
+
+  const trackChannels = TRACKS.map(() => {
+    const input = context.createGain();
+    const volume = context.createGain();
+    const panner = context.createStereoPanner();
+    const send = context.createGain();
+    input.connect(volume);
+    volume.connect(panner);
+    panner.connect(inputBus);
+    volume.connect(send);
+    send.connect(delaySend);
+    return { input, volume, panner, send };
+  });
 
   const phaserSend = context.createGain();
   const allpassA = context.createBiquadFilter();
@@ -1011,6 +1041,7 @@ function createAudioEngine(context = null) {
   return {
     context, liveBus, inputBus, pumpGain, masterGain, masterFilter, shaper, compressor, limiter,
     analyser, noiseBuffer, delay, delaySend, delayFeedback, delayWet,
+    trackChannels,
     phaserSend, phaserWet, phaserLfo, noises: new Map(), voicePatchBuses: new Map(),
     gateNodes: new Set(), gateTimers: new Set(), offline: typeof context.startRendering === "function",
   };
@@ -1683,7 +1714,17 @@ function applyEngineState(engine = audio, sourceState = state) {
   engine.delayWet.gain.setTargetAtTime(sourceState.effects.delay / 100, now, 0.02);
   engine.phaserSend.gain.setTargetAtTime(sourceState.effects.phaser / 100 * 0.72, now, 0.02);
   engine.phaserWet.gain.setTargetAtTime(sourceState.effects.phaser / 100 * 0.5, now, 0.02);
+  applyTrackMixer(engine, sourceState, now);
   updateNoiseLayers(engine, sourceState);
+}
+
+function applyTrackMixer(engine, sourceState = state, now = engine.context.currentTime) {
+  engine.trackChannels.forEach((channel, index) => {
+    const mix = sourceState.trackMix[index];
+    channel.volume.gain.setTargetAtTime(mix.volume / 100, now, 0.015);
+    channel.panner.pan.setTargetAtTime(mix.pan / 100, now, 0.015);
+    channel.send.gain.setTargetAtTime(mix.delaySend / 100, now, 0.015);
+  });
 }
 
 function ensureScheduler() {
@@ -1691,7 +1732,12 @@ function ensureScheduler() {
   const engine = getEngine();
   runBus = engine.context.createGain();
   runBus.gain.value = 1;
-  runBus.connect(engine.inputBus);
+  runBus.connect(engine.liveBus);
+  trackRunBuses = engine.trackChannels.map((channel) => {
+    const bus = engine.context.createGain();
+    bus.connect(channel.input);
+    return bus;
+  });
   nextStepTime = engine.context.currentTime + 0.045;
   currentStep = 0;
   schedulerTimer = window.setInterval(scheduleLookahead, SCHEDULER_INTERVAL_MS);
@@ -1710,7 +1756,7 @@ function scheduleLookahead() {
       TRACKS.forEach((track, trackIndex) => {
         const swingRatio = state.swing / 100;
         const stepSpan = stepDuration * (step % 2 ? 1 - swingRatio : 1 + swingRatio);
-        schedulePatternVoice(audio, trackIndex, step, eventTime, stepSpan, runBus);
+        schedulePatternVoice(audio, trackIndex, step, eventTime, stepSpan, trackRunBuses[trackIndex]);
       });
       visualEvents.push({ time: eventTime, step });
     }
@@ -1786,6 +1832,13 @@ function stopTransport() {
   window.clearInterval(schedulerTimer);
   schedulerTimer = 0;
   if (audio) disconnectGateNodes(audio);
+  if (audio) {
+    trackRunBuses.forEach((bus) => {
+      disconnectVoicePatchBuses(audio, bus);
+      bus.disconnect();
+    });
+  }
+  trackRunBuses = [];
   if (runBus) {
     if (audio) disconnectVoicePatchBuses(audio, runBus);
     runBus.disconnect();
@@ -2004,6 +2057,7 @@ function buildSequencer() {
         syncNoteSelect(select, trackIndex, Number(select.dataset.step));
       });
       syncSelectedStepEditors();
+      syncTrackMixer();
       syncTrackAudibilityUi();
       updateTrackUtilityTargets();
       markCustom();
@@ -2306,6 +2360,77 @@ function buildPatchVoiceSelect() {
   }
 }
 
+const TRACK_MIX_CONTROLS = [
+  { key: "volume", label: "Nivel", min: 0, max: 100 },
+  { key: "pan", label: "Panorama", min: -100, max: 100 },
+  { key: "delaySend", label: "Envío de delay", min: 0, max: 100 },
+];
+
+function trackMixDisplayValue(key, value) {
+  if (key === "pan") return value === 0 ? "C" : `${value < 0 ? "L" : "R"}${Math.abs(value)}`;
+  return `${value}%`;
+}
+
+function syncTrackMixer() {
+  document.querySelectorAll(".track-mixer-track").forEach((label, index) => {
+    label.textContent = trackSoundName(index);
+  });
+  document.querySelectorAll(".track-mixer-fader input").forEach((input) => {
+    const trackIndex = Number(input.dataset.track);
+    const key = input.dataset.mixField;
+    const value = state.trackMix[trackIndex][key];
+    input.value = String(value);
+    input.nextElementSibling.textContent = trackMixDisplayValue(key, value);
+  });
+}
+
+function buildTrackMixer() {
+  const root = document.querySelector("#track-mixer-controls");
+  root.replaceChildren();
+  TRACKS.forEach((track, trackIndex) => {
+    const row = document.createElement("div");
+    row.className = "track-mixer-row";
+    const name = document.createElement("strong");
+    name.className = `track-mixer-track ${track.color}`;
+    name.textContent = trackSoundName(trackIndex);
+    row.append(name);
+
+    TRACK_MIX_CONTROLS.forEach(({ key, label, min, max }) => {
+      const control = document.createElement("label");
+      control.className = "track-mixer-fader";
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = String(min);
+      input.max = String(max);
+      input.step = "1";
+      input.dataset.track = String(trackIndex);
+      input.dataset.mixField = key;
+      input.setAttribute("aria-label", `${label} de ${trackSoundName(trackIndex)}`);
+      const output = document.createElement("output");
+      control.append(input, output);
+      input.addEventListener("input", () => {
+        state.trackMix[trackIndex][key] = Number(input.value);
+        output.textContent = trackMixDisplayValue(key, state.trackMix[trackIndex][key]);
+        applyEngineState();
+        markCustom();
+        saveState();
+      });
+      row.append(control);
+    });
+    root.append(row);
+  });
+  syncTrackMixer();
+}
+
+function resetTrackMixer() {
+  state.trackMix = makeTrackMix();
+  syncTrackMixer();
+  applyEngineState();
+  markCustom();
+  saveState();
+  setStatus("MEZCLA RESTAURADA · 8 CANALES");
+}
+
 function voiceName(name) {
   for (const pads of Object.values(PAD_BANKS)) {
     const pad = pads.find((entry) => entry.voice === name);
@@ -2438,6 +2563,7 @@ function syncControls() {
     button.setAttribute("aria-pressed", String(enabled));
     button.classList.toggle("is-active", enabled);
   });
+  syncTrackMixer();
   TRACKS.forEach((_, trackIndex) => {
     document.querySelectorAll(".track-voice")[trackIndex].value = state.trackVoices[trackIndex];
     for (let step = 0; step < state.stepCount; step += 1) {
@@ -2455,6 +2581,7 @@ function applyPreset(name) {
   if (!PRESETS[name]) return;
   const next = presetState(name);
   next.soundPatches = state.soundPatches;
+  next.trackMix = state.trackMix.map((channel) => ({ ...channel }));
   state = next;
   soloTrack = null;
   undoStack.length = 0;
@@ -2585,7 +2712,7 @@ async function exportPatternWav() {
     const context = new OfflineAudioContext(2, Math.ceil(renderDuration * sampleRate), sampleRate);
     const engine = createAudioEngine(context);
     const output = context.createGain();
-    output.connect(engine.inputBus);
+    output.connect(engine.liveBus);
     applyEngineState(engine, state);
 
     for (let step = 0; step < state.stepCount; step += 1) {
@@ -2593,7 +2720,7 @@ async function exportPatternWav() {
       TRACKS.forEach((_, trackIndex) => {
         const swingRatio = state.swing / 100;
         const stepSpan = stepDuration * (step % 2 ? 1 - swingRatio : 1 + swingRatio);
-        schedulePatternVoice(engine, trackIndex, step, when, stepSpan, output);
+        schedulePatternVoice(engine, trackIndex, step, when, stepSpan, engine.trackChannels[trackIndex].input);
       });
       if (loopActive) scheduleLoopStep(step, when, output, engine);
     }
@@ -2601,6 +2728,7 @@ async function exportPatternWav() {
     const rendered = await context.startRendering();
     disconnectGateNodes(engine);
     disconnectVoicePatchBuses(engine, output);
+    engine.trackChannels.forEach((channel) => disconnectVoicePatchBuses(engine, channel.input));
     const blob = encodeWav(rendered);
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const filename = `fluxbox-${timestamp}.wav`;
@@ -2629,6 +2757,7 @@ function bindRange(id, callback) {
 
 buildSequencer();
 buildPatchVoiceSelect();
+buildTrackMixer();
 syncControls();
 document.querySelector("#preset").addEventListener("change", (event) => applyPreset(event.currentTarget.value));
 document.querySelector("#undo").addEventListener("click", undoSequenceEdit);
@@ -2794,6 +2923,13 @@ document.querySelectorAll(".texture-button").forEach((button) => {
 });
 
 const patchEditor = document.querySelector("#patch-editor");
+const trackMixerDialog = document.querySelector("#track-mixer-dialog");
+document.querySelector("#track-mixer-open").addEventListener("click", () => trackMixerDialog.showModal());
+document.querySelector("#close-track-mixer").addEventListener("click", () => trackMixerDialog.close());
+document.querySelector("#reset-track-mixer").addEventListener("click", resetTrackMixer);
+trackMixerDialog.addEventListener("click", (event) => {
+  if (event.target === trackMixerDialog) trackMixerDialog.close();
+});
 document.querySelector("#edit-patch").addEventListener("click", () => {
   syncPatchEditor();
   patchEditor.showModal();
