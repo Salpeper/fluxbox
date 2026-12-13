@@ -11,8 +11,8 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <title>FLUXBOX FB-2084 — Groove system</title>
-    <link rel="stylesheet" href="./styles.css?v=15">
-    <script type="module" src="./app.js?v=15"></script>
+    <link rel="stylesheet" href="./styles.css?v=16">
+    <script type="module" src="./app.js?v=16"></script>
   </head>
   <body>
     <main class="machine" aria-label="FLUXBOX FB-2084 groovebox">
@@ -75,7 +75,7 @@
         <section class="master-panel panel" aria-label="Sección máster">
           <div class="panel-cap">
             <div><p class="eyebrow">BUS DE SALIDA · ANALÓGICO MODELADO</p><h2>Sección máster</h2></div>
-            <div class="signal-route" aria-label="Ruta de señal">IN <i></i> FILTER <i></i> DRIVE <i></i> COMP <i></i> OUT</div>
+            <div class="signal-route" aria-label="Ruta de señal">IN <i></i> FILTER <i></i> DRIVE <i></i> COMP <i></i> LIMIT <i></i> OUT</div>
           </div>
           <div class="master-controls">
             <label class="control-cell cutoff-control" for="cutoff">
@@ -170,6 +170,30 @@
             <a class="download-link" id="download-wav" hidden>GUARDAR WAV</a>
             <button class="share-button" id="share-wav" type="button" hidden>COMPARTIR</button>
           </div>
+        </div>
+        <div class="pattern-bank-bar" role="group" aria-label="Bancos de patrones y modo canción">
+          <strong>BANCO</strong>
+          <div class="pattern-bank-selector" role="group" aria-label="Seleccionar banco de patrón">
+            <button type="button" class="pattern-bank-button" data-pattern-bank="0" aria-pressed="true">A</button>
+            <button type="button" class="pattern-bank-button" data-pattern-bank="1" aria-pressed="false">B</button>
+            <button type="button" class="pattern-bank-button" data-pattern-bank="2" aria-pressed="false">C</button>
+            <button type="button" class="pattern-bank-button" data-pattern-bank="3" aria-pressed="false">D</button>
+          </div>
+          <label for="bank-copy-target">COPIAR A
+            <select id="bank-copy-target" aria-label="Banco de destino">
+              <option value="0">A</option><option value="1">B</option><option value="2">C</option><option value="3">D</option>
+            </select>
+          </label>
+          <button type="button" class="utility-button" id="copy-pattern-bank">COPIAR BANCO</button>
+          <button type="button" class="utility-button song-mode-button" id="song-mode" aria-pressed="false">SONG · OFF</button>
+          <small id="song-state" aria-live="polite">A → B → C → D · CAMBIO AL FINAL DEL PATRÓN</small>
+        </div>
+        <div class="step-editor-bar" role="group" aria-label="Parámetros del paso seleccionado">
+          <strong id="selected-step-name">KICK · PASO 01</strong>
+          <label class="step-editor-control" for="step-velocity"><span>VELOCIDAD</span><input id="step-velocity" type="range" min="20" max="128" value="100" step="1"><output id="step-velocity-value">100</output></label>
+          <label class="step-editor-control" for="step-probability"><span>PROB.</span><input id="step-probability" type="range" min="0" max="100" value="100" step="1"><output id="step-probability-value">100%</output></label>
+          <label class="step-editor-control step-ratchet-control" for="step-ratchets"><span>RATCHET</span><select id="step-ratchets"><option value="1">×1</option><option value="2">×2</option><option value="3">×3</option><option value="4">×4</option></select><output id="step-ratchets-value">1×</output></label>
+          <label class="step-editor-control" for="step-gate"><span>GATE</span><input id="step-gate" type="range" min="10" max="100" value="100" step="1"><output id="step-gate-value">100%</output></label>
         </div>
         <p class="export-status" id="export-status" role="status" aria-live="polite"></p>
         <div class="sequencer-scroll">

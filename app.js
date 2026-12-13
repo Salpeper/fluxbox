@@ -1,4 +1,6 @@
 const STORAGE_KEY = "fluxbox-fb2084-v1";
+const BANK_STORAGE_KEY = "fluxbox-fb2084-pattern-banks-v1";
+const PATTERN_BANK_NAMES = ["A", "B", "C", "D"];
 const DEFAULT_STEP_COUNT = 16;
 const MAX_STEP_COUNT = 64;
 const STEP_LENGTHS = [16, 32, 64];
@@ -24,9 +26,18 @@ const SCALE_NAMES = {
 const NOTE_TRACK_IDS = new Set(["bass", "stab"]);
 const MIN_BPM = 40;
 const MAX_BPM = 240;
+const MIN_VELOCITY = 20;
+const MAX_VELOCITY = 128;
+const MIN_GATE = 10;
 const HISTORY_LIMIT = 50;
 const LOOKAHEAD_SECONDS = 0.12;
 const SCHEDULER_INTERVAL_MS = 25;
+const STEP_EDITOR_CONFIG = [
+  { selector: "#step-velocity", output: "#step-velocity-value", field: "velocities", min: MIN_VELOCITY, max: MAX_VELOCITY, suffix: "" },
+  { selector: "#step-probability", output: "#step-probability-value", field: "probabilities", min: 0, max: 100, suffix: "%" },
+  { selector: "#step-ratchets", output: "#step-ratchets-value", field: "ratchets", min: 1, max: 4, suffix: "×" },
+  { selector: "#step-gate", output: "#step-gate-value", field: "gateLengths", min: MIN_GATE, max: 100, suffix: "%" },
+];
 
 const TRACKS = [
   { id: "kick", name: "KICK", voice: "kick", color: "amber" },
@@ -269,6 +280,8 @@ let loopActive = false;
 let runBus = null;
 let soloTrack = null;
 let trackClipboard = null;
+let selectedStep = { trackIndex: 0, step: 0 };
+let stepEditorUndoPending = false;
 let tapTimes = [];
 const undoStack = [];
 const redoStack = [];
@@ -280,6 +293,18 @@ function clamp(value, min, max) {
 
 function makeNotes() {
   return TRACKS.map(() => Array(MAX_STEP_COUNT).fill(0));
+}
+
+function makeStepValues(value) {
+  return TRACKS.map(() => Array(MAX_STEP_COUNT).fill(value));
+}
+
+function validStepValues(matrix, min, max) {
+  return Array.isArray(matrix)
+    && matrix.length === TRACKS.length
+    && matrix.every((row) => Array.isArray(row)
+      && row.length === MAX_STEP_COUNT
+      && row.every((value) => Number.isInteger(value) && value >= min && value <= max));
 }
 
 function normalizeSoundPatch(value) {
@@ -320,6 +345,10 @@ function presetState(presetName = "discoteque") {
     swing: preset.swing,
     pattern: makePattern(preset.steps),
     accents: TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false)),
+    velocities: makeStepValues(100),
+    probabilities: makeStepValues(100),
+    ratchets: makeStepValues(1),
+    gateLengths: makeStepValues(100),
     notes: makeNotes(),
     mutes: TRACKS.map(() => false),
     trackVoices: TRACKS.map((track) => track.voice),
@@ -365,6 +394,10 @@ function restoreState() {
       || patternLength !== saved.accents?.[0]?.length
       || !STEP_LENGTHS.includes(storedStepCount) || (patternLength !== MAX_STEP_COUNT && patternLength !== storedStepCount)
       || (saved.notes !== undefined && !validNoteMatrix(saved.notes))
+      || (saved.velocities !== undefined && !validStepValues(saved.velocities, MIN_VELOCITY, MAX_VELOCITY))
+      || (saved.probabilities !== undefined && !validStepValues(saved.probabilities, 0, 100))
+      || (saved.ratchets !== undefined && !validStepValues(saved.ratchets, 1, 4))
+      || (saved.gateLengths !== undefined && !validStepValues(saved.gateLengths, MIN_GATE, 100))
       || (saved.mutes !== undefined && (!Array.isArray(saved.mutes) || saved.mutes.length !== TRACKS.length))
       || typeof saved.master !== "object" || typeof saved.effects !== "object" || typeof saved.noise !== "object") {
       throw new Error("El estado guardado no coincide con FLUXBOX v1.");
@@ -377,6 +410,14 @@ function restoreState() {
     restored.swing = clamp(Number(saved.swing) || 0, 0, 60);
     restored.pattern = expandMatrix(saved.pattern);
     restored.accents = expandMatrix(saved.accents);
+    restored.velocities = saved.velocities
+      ? saved.velocities.map((row) => [...row])
+      : saved.accents.map((row) => row.map((accent) => accent ? MAX_VELOCITY : 100));
+    restored.probabilities = saved.probabilities
+      ? saved.probabilities.map((row) => [...row])
+      : makeStepValues(100);
+    restored.ratchets = saved.ratchets ? saved.ratchets.map((row) => [...row]) : makeStepValues(1);
+    restored.gateLengths = saved.gateLengths ? saved.gateLengths.map((row) => [...row]) : makeStepValues(100);
     restored.notes = saved.notes ? saved.notes.map((row) => [...row]) : makeNotes();
     restored.mutes = TRACKS.map(() => false);
     restored.key = Number.isInteger(saved.key) && saved.key >= 0 && saved.key < KEY_NAMES.length
@@ -426,6 +467,170 @@ function restoreState() {
 }
 
 let state = restoreState();
+
+function capturePatternBank(sourceState = state) {
+  return {
+    stepCount: sourceState.stepCount,
+    bpm: sourceState.bpm,
+    swing: sourceState.swing,
+    pattern: sourceState.pattern.map((row) => [...row]),
+    accents: sourceState.accents.map((row) => [...row]),
+    velocities: sourceState.velocities.map((row) => [...row]),
+    probabilities: sourceState.probabilities.map((row) => [...row]),
+    ratchets: sourceState.ratchets.map((row) => [...row]),
+    gateLengths: sourceState.gateLengths.map((row) => [...row]),
+    notes: sourceState.notes.map((row) => [...row]),
+    trackVoices: [...sourceState.trackVoices],
+    key: sourceState.key,
+    scale: sourceState.scale,
+  };
+}
+
+function normalizePatternBank(value) {
+  if (!value || typeof value !== "object"
+    || !STEP_LENGTHS.includes(value.stepCount)
+    || !validMatrix(value.pattern) || !validMatrix(value.accents)
+    || value.pattern[0].length !== MAX_STEP_COUNT
+    || value.accents[0].length !== value.pattern[0].length
+    || !validNoteMatrix(value.notes)
+    || !validStepValues(value.velocities, MIN_VELOCITY, MAX_VELOCITY)
+    || !validStepValues(value.probabilities, 0, 100)
+    || !validStepValues(value.ratchets, 1, 4)
+    || !validStepValues(value.gateLengths, MIN_GATE, 100)) return null;
+  return {
+    stepCount: value.stepCount,
+    bpm: clamp(Number(value.bpm) || 118, MIN_BPM, MAX_BPM),
+    swing: clamp(Number(value.swing) || 0, 0, 60),
+    pattern: expandMatrix(value.pattern),
+    accents: expandMatrix(value.accents),
+    velocities: value.velocities.map((row) => [...row]),
+    probabilities: value.probabilities.map((row) => [...row]),
+    ratchets: value.ratchets.map((row) => [...row]),
+    gateLengths: value.gateLengths.map((row) => [...row]),
+    notes: value.notes.map((row) => [...row]),
+    trackVoices: TRACKS.map((track, index) =>
+      AVAILABLE_VOICES.has(value.trackVoices?.[index]) ? value.trackVoices[index] : track.voice),
+    key: Number.isInteger(value.key) && value.key >= 0 && value.key < KEY_NAMES.length ? value.key : DEFAULT_KEY,
+    scale: Object.prototype.hasOwnProperty.call(SCALE_INTERVALS, value.scale) ? value.scale : DEFAULT_SCALE,
+  };
+}
+
+function loadPatternBanks() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(BANK_STORAGE_KEY) || "null");
+    if (stored && Array.isArray(stored.banks) && stored.banks.length === PATTERN_BANK_NAMES.length) {
+      return {
+        active: Number.isInteger(stored.active) && stored.active >= 0 && stored.active < PATTERN_BANK_NAMES.length
+          ? stored.active
+          : 0,
+        banks: stored.banks.map((bank) => normalizePatternBank(bank)),
+      };
+    }
+  } catch (error) {
+    console.error("No se pudieron recuperar los bancos de patrones:", error);
+  }
+  return { active: 0, banks: [capturePatternBank(), null, null, null] };
+}
+
+const restoredBanks = loadPatternBanks();
+let activePatternBank = restoredBanks.active;
+let patternBanks = restoredBanks.banks;
+let songMode = false;
+let songTransitioning = false;
+patternBanks[activePatternBank] = capturePatternBank();
+
+function makeEmptyPatternBank() {
+  const blank = presetState("discoteque");
+  blank.pattern = TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false));
+  blank.accents = TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false));
+  blank.notes = makeNotes();
+  return capturePatternBank(blank);
+}
+
+function savePatternBanks() {
+  patternBanks[activePatternBank] = capturePatternBank();
+  localStorage.setItem(BANK_STORAGE_KEY, JSON.stringify({
+    active: activePatternBank,
+    banks: patternBanks,
+  }));
+}
+
+function syncPatternBankUi() {
+  document.querySelectorAll(".pattern-bank-button").forEach((button) => {
+    const active = Number(button.dataset.patternBank) === activePatternBank;
+    button.setAttribute("aria-pressed", String(active));
+    button.classList.toggle("is-active", active);
+  });
+  document.querySelector("#song-mode").setAttribute("aria-pressed", String(songMode));
+  document.querySelector("#song-mode").textContent = songMode ? "SONG · ON" : "SONG · OFF";
+  document.querySelector("#song-state").textContent = songMode
+    ? `${PATTERN_BANK_NAMES[activePatternBank]} → SIGUIENTE BANCO CON PATRÓN · CAMBIO AL FINAL`
+    : "A → B → C → D · CAMBIO AL FINAL DEL PATRÓN";
+}
+
+function applyPatternBankSnapshot(snapshot) {
+  state.stepCount = snapshot.stepCount;
+  state.bpm = snapshot.bpm;
+  state.swing = snapshot.swing;
+  state.pattern = snapshot.pattern.map((row) => [...row]);
+  state.accents = snapshot.accents.map((row) => [...row]);
+  state.velocities = snapshot.velocities.map((row) => [...row]);
+  state.probabilities = snapshot.probabilities.map((row) => [...row]);
+  state.ratchets = snapshot.ratchets.map((row) => [...row]);
+  state.gateLengths = snapshot.gateLengths.map((row) => [...row]);
+  state.notes = snapshot.notes.map((row) => [...row]);
+  state.trackVoices = [...snapshot.trackVoices];
+  state.key = snapshot.key;
+  state.scale = snapshot.scale;
+  state.preset = "custom";
+}
+
+function switchPatternBank(index, fromSong = false) {
+  if (!Number.isInteger(index) || index < 0 || index >= PATTERN_BANK_NAMES.length || index === activePatternBank) return;
+  patternBanks[activePatternBank] = capturePatternBank();
+  const snapshot = patternBanks[index] || makeEmptyPatternBank();
+  patternBanks[index] = snapshot;
+  activePatternBank = index;
+  applyPatternBankSnapshot(snapshot);
+  soloTrack = null;
+  currentStep = 0;
+  visualEvents.length = 0;
+  renderedPlayhead = -1;
+  undoStack.length = 0;
+  redoStack.length = 0;
+  buildSequencer();
+  syncControls();
+  syncPatternBankUi();
+  saveState();
+  if (!fromSong) setStatus(`BANCO ${PATTERN_BANK_NAMES[index]} · CARGADO`);
+}
+
+function copyPatternBank() {
+  const target = Number(document.querySelector("#bank-copy-target").value);
+  if (!Number.isInteger(target) || target < 0 || target >= PATTERN_BANK_NAMES.length) return;
+  if (target === activePatternBank) {
+    setStatus("ELIGE UN BANCO DE DESTINO DISTINTO", "error");
+    return;
+  }
+  patternBanks[activePatternBank] = capturePatternBank();
+  patternBanks[target] = JSON.parse(JSON.stringify(patternBanks[activePatternBank]));
+  saveState();
+  setStatus(`BANCO ${PATTERN_BANK_NAMES[activePatternBank]} COPIADO A ${PATTERN_BANK_NAMES[target]}`);
+}
+
+function advanceSongBank() {
+  if (!songMode || songTransitioning) return;
+  songTransitioning = true;
+  for (let offset = 1; offset < PATTERN_BANK_NAMES.length; offset += 1) {
+    const index = (activePatternBank + offset) % PATTERN_BANK_NAMES.length;
+    const snapshot = patternBanks[index];
+    if (snapshot?.pattern.some((row) => row.slice(0, snapshot.stepCount).some(Boolean))) {
+      switchPatternBank(index, true);
+      break;
+    }
+  }
+  songTransitioning = false;
+}
 
 function setStatus(message, kind = "ready") {
   audioStatus.textContent = message;
@@ -484,6 +689,7 @@ function saveState() {
       const savedState = { ...state };
       delete savedState.mutes;
       localStorage.setItem(STORAGE_KEY, JSON.stringify(savedState));
+      savePatternBanks();
     } catch (error) {
       setStatus("ERROR AL GUARDAR EN ESTE DISPOSITIVO", "error");
       console.error("No se pudo guardar el proyecto en localStorage:", error);
@@ -501,6 +707,10 @@ function captureSequenceSnapshot() {
     stepCount: state.stepCount,
     pattern: state.pattern.map((row) => [...row]),
     accents: state.accents.map((row) => [...row]),
+    velocities: state.velocities.map((row) => [...row]),
+    probabilities: state.probabilities.map((row) => [...row]),
+    ratchets: state.ratchets.map((row) => [...row]),
+    gateLengths: state.gateLengths.map((row) => [...row]),
     notes: state.notes.map((row) => [...row]),
     trackVoices: [...state.trackVoices],
     key: state.key,
@@ -514,6 +724,46 @@ function updateHistoryButtons() {
   document.querySelector("#duplicate-pattern").disabled = state.stepCount >= MAX_STEP_COUNT;
 }
 
+function syncSelectedStepEditors() {
+  const { trackIndex, step } = selectedStep;
+  document.querySelector("#selected-step-name").textContent =
+    `${trackSoundName(trackIndex)} · PASO ${String(step + 1).padStart(2, "0")}`;
+  STEP_EDITOR_CONFIG.forEach(({ selector, output, field, suffix }) => {
+    const input = document.querySelector(selector);
+    input.value = String(state[field][trackIndex][step]);
+    document.querySelector(output).textContent = `${input.value}${suffix}`;
+    input.setAttribute("aria-label", `${field === "velocities" ? "Velocidad" : field === "probabilities" ? "Probabilidad" : field === "ratchets" ? "Ratchets" : "Gate"} de ${trackSoundName(trackIndex)}, paso ${step + 1}`);
+  });
+}
+
+function selectStepForEditing(trackIndex, step) {
+  selectedStep = { trackIndex, step };
+  syncSelectedStepEditors();
+}
+
+function updateSelectedStepValue(field, value) {
+  const { trackIndex, step } = selectedStep;
+  const config = STEP_EDITOR_CONFIG.find((entry) => entry.field === field);
+  if (!config) return;
+  const nextValue = clamp(Math.round(value), config.min, config.max);
+  if (state[field][trackIndex][step] === nextValue) return;
+  if (!stepEditorUndoPending) {
+    pushSequenceUndo();
+    stepEditorUndoPending = true;
+  }
+  state[field][trackIndex][step] = nextValue;
+  if (field === "velocities") state.accents[trackIndex][step] = nextValue > 100;
+  updateStepButton(stepButtons[trackIndex * state.stepCount + step], trackIndex, step);
+  document.querySelector(config.selector).value = String(nextValue);
+  document.querySelector(config.output).textContent = `${nextValue}${config.suffix}`;
+  markCustom();
+  saveState();
+}
+
+function finishStepEditorEdit() {
+  stepEditorUndoPending = false;
+}
+
 function pushSequenceUndo() {
   undoStack.push(captureSequenceSnapshot());
   if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
@@ -525,6 +775,10 @@ function restoreSequenceSnapshot(snapshot) {
   state.stepCount = snapshot.stepCount;
   state.pattern = snapshot.pattern.map((row) => [...row]);
   state.accents = snapshot.accents.map((row) => [...row]);
+  state.velocities = snapshot.velocities.map((row) => [...row]);
+  state.probabilities = snapshot.probabilities.map((row) => [...row]);
+  state.ratchets = snapshot.ratchets.map((row) => [...row]);
+  state.gateLengths = snapshot.gateLengths.map((row) => [...row]);
   state.notes = snapshot.notes.map((row) => [...row]);
   state.trackVoices = [...snapshot.trackVoices];
   state.key = snapshot.key;
@@ -690,6 +944,7 @@ function createAudioEngine(context = null) {
   const masterFilter = context.createBiquadFilter();
   const shaper = context.createWaveShaper();
   const compressor = context.createDynamicsCompressor();
+  const limiter = context.createDynamicsCompressor();
   const analyser = context.createAnalyser();
   const noiseBuffer = createNoiseBuffer(context);
 
@@ -699,7 +954,8 @@ function createAudioEngine(context = null) {
   masterGain.connect(masterFilter);
   masterFilter.connect(shaper);
   shaper.connect(compressor);
-  compressor.connect(analyser);
+  compressor.connect(limiter);
+  limiter.connect(analyser);
   analyser.connect(context.destination);
 
   masterFilter.type = "lowpass";
@@ -710,6 +966,11 @@ function createAudioEngine(context = null) {
   compressor.ratio.value = 3;
   compressor.attack.value = 0.003;
   compressor.release.value = 0.18;
+  limiter.threshold.value = -2;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.001;
+  limiter.release.value = 0.08;
   analyser.fftSize = 128;
   analyser.smoothingTimeConstant = 0.7;
 
@@ -748,10 +1009,18 @@ function createAudioEngine(context = null) {
   phaserLfo.start();
 
   return {
-    context, liveBus, inputBus, pumpGain, masterGain, masterFilter, shaper, compressor,
+    context, liveBus, inputBus, pumpGain, masterGain, masterFilter, shaper, compressor, limiter,
     analyser, noiseBuffer, delay, delaySend, delayFeedback, delayWet,
     phaserSend, phaserWet, phaserLfo, noises: new Map(), voicePatchBuses: new Map(),
+    gateNodes: new Set(), gateTimers: new Set(), offline: typeof context.startRendering === "function",
   };
+}
+
+function disconnectGateNodes(engine) {
+  engine.gateTimers.forEach((timer) => window.clearTimeout(timer));
+  engine.gateTimers.clear();
+  engine.gateNodes.forEach((node) => node.disconnect());
+  engine.gateNodes.clear();
 }
 
 let resumePending = false;
@@ -1023,13 +1292,38 @@ function playSiren(engine, { start, duration = 0.72, level = 0.13, output = engi
 }
 
 function synthesizeVoice(engine, name, {
-  when, velocity = 1, output, effects = state.effects, pitchOffset = 0,
+  when, velocity = 1, output, effects = state.effects, pitchOffset = 0, gateDuration,
 } = {}) {
   const start = when ?? engine.context.currentTime + 0.008;
   const patch = state.soundPatches[name] || DEFAULT_SOUND_PATCH;
   engine.currentVoicePatch = patch;
   engine.currentPitchOffset = pitchOffset;
-  const destination = getVoicePatchOutput(engine, name, output || engine.liveBus, patch);
+  let destination = getVoicePatchOutput(engine, name, output || engine.liveBus, patch);
+  if (Number.isFinite(gateDuration) && gateDuration > 0) {
+    const gate = engine.context.createGain();
+    const gateEnd = start + gateDuration;
+    gate.gain.setValueAtTime(1, start);
+    gate.gain.setValueAtTime(1, Math.max(start, gateEnd - 0.006));
+    gate.gain.linearRampToValueAtTime(0.0001, gateEnd);
+    gate.connect(destination);
+    engine.gateNodes.add(gate);
+    destination = gate;
+    if (!engine.offline) {
+      let timer;
+      const cleanup = () => {
+        engine.gateTimers.delete(timer);
+        if (engine.context.state !== "closed" && engine.context.currentTime < gateEnd + 0.08) {
+          timer = window.setTimeout(cleanup, 100);
+          engine.gateTimers.add(timer);
+          return;
+        }
+        gate.disconnect();
+        engine.gateNodes.delete(gate);
+      };
+      timer = window.setTimeout(cleanup, Math.max(100, (gateEnd - engine.context.currentTime) * 1000 + 150));
+      engine.gateTimers.add(timer);
+    }
+  }
 
   switch (name) {
     case "kick":
@@ -1407,21 +1701,16 @@ function ensureScheduler() {
 function scheduleLookahead() {
   if (!audio || !runBus || (!playing && !loopActive)) return;
   const { context } = audio;
-  const stepDuration = 60 / state.bpm / 4;
   while (nextStepTime < context.currentTime + LOOKAHEAD_SECONDS) {
+    const stepDuration = 60 / state.bpm / 4;
     const step = currentStep;
     const eventTime = nextStepTime + (step % 2 ? stepDuration * state.swing / 100 : 0);
 
     if (playing) {
       TRACKS.forEach((track, trackIndex) => {
-        if (isTrackMuted(trackIndex) || !state.pattern[trackIndex][step]) return;
-        const velocity = state.accents[trackIndex][step] ? 1.28 : 1;
-        synthesizeVoice(audio, state.trackVoices[trackIndex], {
-          when: eventTime,
-          velocity,
-          output: runBus,
-          pitchOffset: noteSemitoneOffset(trackIndex, step),
-        });
+        const swingRatio = state.swing / 100;
+        const stepSpan = stepDuration * (step % 2 ? 1 - swingRatio : 1 + swingRatio);
+        schedulePatternVoice(audio, trackIndex, step, eventTime, stepSpan, runBus);
       });
       visualEvents.push({ time: eventTime, step });
     }
@@ -1429,8 +1718,29 @@ function scheduleLookahead() {
     if (loopActive) scheduleLoopStep(step, eventTime, runBus, audio);
     nextStepTime += stepDuration;
     currentStep = (currentStep + 1) % state.stepCount;
+    if (playing && currentStep === 0) advanceSongBank();
   }
   if (!animationFrame) animationFrame = window.requestAnimationFrame(updatePlayhead);
+}
+
+function schedulePatternVoice(engine, trackIndex, step, when, stepSpan, output) {
+  if (isTrackMuted(trackIndex) || !state.pattern[trackIndex][step]) return;
+  const probability = state.probabilities[trackIndex][step];
+  if (Math.random() * 100 >= probability) return;
+
+  const ratchets = state.ratchets[trackIndex][step];
+  const substepDuration = stepSpan / ratchets;
+  const velocity = state.velocities[trackIndex][step] / 100;
+  const gate = state.gateLengths[trackIndex][step] / 100;
+  for (let hit = 0; hit < ratchets; hit += 1) {
+    synthesizeVoice(engine, state.trackVoices[trackIndex], {
+      when: when + hit * substepDuration,
+      velocity,
+      output,
+      pitchOffset: noteSemitoneOffset(trackIndex, step),
+      gateDuration: gate < 1 ? substepDuration * gate : undefined,
+    });
+  }
 }
 
 function scheduleLoopStep(step, when, output, engine) {
@@ -1475,6 +1785,7 @@ function stopTransport() {
   loopActive = false;
   window.clearInterval(schedulerTimer);
   schedulerTimer = 0;
+  if (audio) disconnectGateNodes(audio);
   if (runBus) {
     if (audio) disconnectVoicePatchBuses(audio, runBus);
     runBus.disconnect();
@@ -1551,7 +1862,8 @@ function handleStepButtonKeydown(event, trackIndex, step, button) {
     case " ":
       if (!event.repeat) {
         event.preventDefault();
-        toggleStep(trackIndex, step, button);
+        if (event.shiftKey) toggleAccent(trackIndex, step, button);
+        else toggleStep(trackIndex, step, button);
       }
       return;
     default:
@@ -1584,6 +1896,8 @@ function handleNoteSelectKeydown(event, trackIndex, step, select) {
 
 function buildSequencer() {
   const root = document.querySelector("#sequencer");
+  selectedStep.trackIndex = clamp(selectedStep.trackIndex, 0, TRACKS.length - 1);
+  selectedStep.step = clamp(selectedStep.step, 0, state.stepCount - 1);
   stepButtons.length = 0;
   root.replaceChildren();
   root.style.setProperty("--step-count", String(state.stepCount));
@@ -1689,6 +2003,7 @@ function buildSequencer() {
       document.querySelectorAll(`.track-note-select[data-track="${trackIndex}"]`).forEach((select) => {
         syncNoteSelect(select, trackIndex, Number(select.dataset.step));
       });
+      syncSelectedStepEditors();
       syncTrackAudibilityUi();
       updateTrackUtilityTargets();
       markCustom();
@@ -1710,16 +2025,28 @@ function buildSequencer() {
       button.tabIndex = stepButtons.length === 0 ? 0 : -1;
       button.addEventListener("pointerdown", (event) => {
         setRovingStepButton(button);
+        selectStepForEditing(trackIndex, step);
         button.setPointerCapture?.(event.pointerId);
+        const pointerId = event.pointerId;
+        let longPressTriggered = false;
+        const longPressTimer = window.setTimeout(() => {
+          longPressTriggered = true;
+          toggleAccent(trackIndex, step, button);
+        }, 450);
         const release = (releaseEvent) => {
+          if (releaseEvent.pointerId !== pointerId) return;
           button.removeEventListener("pointerup", release);
           button.removeEventListener("pointercancel", release);
-          if (releaseEvent.type === "pointerup") toggleStep(trackIndex, step, button);
+          window.clearTimeout(longPressTimer);
+          if (releaseEvent.type === "pointerup" && !longPressTriggered) toggleStep(trackIndex, step, button);
         };
         button.addEventListener("pointerup", release);
         button.addEventListener("pointercancel", release);
       });
-      button.addEventListener("focus", () => setRovingStepButton(button));
+      button.addEventListener("focus", () => {
+        setRovingStepButton(button);
+        selectStepForEditing(trackIndex, step);
+      });
       button.addEventListener("keydown", (event) => handleStepButtonKeydown(event, trackIndex, step, button));
       stepButtons.push(button);
       grid.append(button);
@@ -1749,6 +2076,7 @@ function buildSequencer() {
           saveState();
         });
         select.addEventListener("focus", () => {
+          selectStepForEditing(trackIndex, step);
           document.querySelectorAll(`.track-note-select[data-track="${trackIndex}"]`).forEach((candidate) => {
             candidate.tabIndex = candidate === select ? 0 : -1;
           });
@@ -1766,13 +2094,29 @@ function buildSequencer() {
   syncNoteControls();
   syncTrackAudibilityUi();
   updateTrackUtilityTargets();
+  syncSelectedStepEditors();
 }
 
 function toggleStep(trackIndex, step, button) {
   pushSequenceUndo();
-  const target = accentMode ? state.accents : state.pattern;
-  target[trackIndex][step] = !target[trackIndex][step];
+  if (accentMode) {
+    state.accents[trackIndex][step] = !state.accents[trackIndex][step];
+    state.velocities[trackIndex][step] = state.accents[trackIndex][step] ? MAX_VELOCITY : 100;
+    syncSelectedStepEditors();
+  } else {
+    state.pattern[trackIndex][step] = !state.pattern[trackIndex][step];
+  }
   updateStepButton(button, trackIndex, step);
+  markCustom();
+  saveState();
+}
+
+function toggleAccent(trackIndex, step, button) {
+  pushSequenceUndo();
+  state.accents[trackIndex][step] = !state.accents[trackIndex][step];
+  state.velocities[trackIndex][step] = state.accents[trackIndex][step] ? MAX_VELOCITY : 100;
+  updateStepButton(button, trackIndex, step);
+  syncSelectedStepEditors();
   markCustom();
   saveState();
 }
@@ -1781,7 +2125,7 @@ function updateStepButton(button, trackIndex, step) {
   button.classList.toggle("active", state.pattern[trackIndex][step]);
   button.classList.toggle("accent", state.accents[trackIndex][step]);
   button.setAttribute("aria-pressed", String(state.pattern[trackIndex][step]));
-  button.setAttribute("aria-label", `${trackSoundName(trackIndex)}, paso ${step + 1}${state.pattern[trackIndex][step] ? ", activo" : ", inactivo"}${state.accents[trackIndex][step] ? ", acento" : ""}`);
+  button.setAttribute("aria-label", `${trackSoundName(trackIndex)}, paso ${step + 1}${state.pattern[trackIndex][step] ? ", activo" : ", inactivo"}, velocidad ${state.velocities[trackIndex][step]} de 128, probabilidad ${state.probabilities[trackIndex][step]}%, ${state.ratchets[trackIndex][step]} golpes, gate ${state.gateLengths[trackIndex][step]}%${state.accents[trackIndex][step] ? ", acento" : ""}`);
 }
 
 function applyTrackUtility() {
@@ -1793,6 +2137,10 @@ function applyTrackUtility() {
     trackClipboard = {
       pattern: [...state.pattern[trackIndex]],
       accents: [...state.accents[trackIndex]],
+      velocities: [...state.velocities[trackIndex]],
+      probabilities: [...state.probabilities[trackIndex]],
+      ratchets: [...state.ratchets[trackIndex]],
+      gateLengths: [...state.gateLengths[trackIndex]],
       notes: [...state.notes[trackIndex]],
     };
     setStatus(`COPIADA · ${trackSoundName(trackIndex)}`);
@@ -1807,14 +2155,26 @@ function applyTrackUtility() {
   if (action === "clear") {
     state.pattern[trackIndex].fill(false);
     state.accents[trackIndex].fill(false);
+    state.velocities[trackIndex].fill(100);
+    state.probabilities[trackIndex].fill(100);
+    state.ratchets[trackIndex].fill(1);
+    state.gateLengths[trackIndex].fill(100);
     state.notes[trackIndex].fill(0);
   } else if (action === "paste") {
     state.pattern[trackIndex] = [...trackClipboard.pattern];
     state.accents[trackIndex] = [...trackClipboard.accents];
+    state.velocities[trackIndex] = [...trackClipboard.velocities];
+    state.probabilities[trackIndex] = [...trackClipboard.probabilities];
+    state.ratchets[trackIndex] = [...trackClipboard.ratchets];
+    state.gateLengths[trackIndex] = [...trackClipboard.gateLengths];
     state.notes[trackIndex] = [...trackClipboard.notes];
   } else if (action === "shift-left" || action === "shift-right") {
     // Circular shifting keeps the step sequence continuous at the pattern boundary.
-    [state.pattern[trackIndex], state.accents[trackIndex], state.notes[trackIndex]].forEach((row) => {
+    [
+      state.pattern[trackIndex], state.accents[trackIndex], state.velocities[trackIndex],
+      state.probabilities[trackIndex], state.ratchets[trackIndex], state.gateLengths[trackIndex],
+      state.notes[trackIndex],
+    ].forEach((row) => {
       const activeSteps = row.slice(0, state.stepCount);
       const shifted = action === "shift-left"
         ? [...activeSteps.slice(1), activeSteps[0]]
@@ -1828,6 +2188,7 @@ function applyTrackUtility() {
   document.querySelectorAll(`.track-note-select[data-track="${trackIndex}"]`).forEach((select) => {
     syncNoteSelect(select, trackIndex, Number(select.dataset.step));
   });
+  syncSelectedStepEditors();
   markCustom();
   saveState();
   setStatus(`PISTA ACTUALIZADA · ${trackSoundName(trackIndex)}`);
@@ -1837,7 +2198,10 @@ function duplicatePattern() {
   if (state.stepCount >= MAX_STEP_COUNT) return;
   pushSequenceUndo();
   const previousLength = state.stepCount;
-  for (const matrix of [state.pattern, state.accents, state.notes]) {
+  for (const matrix of [
+    state.pattern, state.accents, state.velocities, state.probabilities,
+    state.ratchets, state.gateLengths, state.notes,
+  ]) {
     matrix.forEach((row) => {
       for (let step = 0; step < previousLength; step += 1) {
         row[previousLength + step] = row[step];
@@ -1871,7 +2235,12 @@ function randomizePattern() {
     step < state.stepCount && Math.random() < probabilities[track.id](step)));
   state.accents = TRACKS.map((track, trackIndex) => Array.from({ length: MAX_STEP_COUNT }, (_, step) =>
     state.pattern[trackIndex][step] && Math.random() < (track.id === "kick" && step % 4 === 0 ? 0.3 : 0.08)));
+  state.velocities = state.accents.map((row) => row.map((accent) => accent ? MAX_VELOCITY : 100));
+  state.probabilities = makeStepValues(100);
+  state.ratchets = makeStepValues(1);
+  state.gateLengths = makeStepValues(100);
   stepButtons.forEach((button) => updateStepButton(button, Number(button.dataset.track), Number(button.dataset.step)));
+  syncSelectedStepEditors();
   markCustom();
   saveState();
   setStatus(`PATRÓN ALEATORIO · ${state.stepCount} PASOS`);
@@ -2078,6 +2447,7 @@ function syncControls() {
   syncTrackAudibilityUi();
   updateTrackUtilityTargets();
   updateHistoryButtons();
+  syncPatternBankUi();
   applyEngineState();
 }
 
@@ -2220,20 +2590,16 @@ async function exportPatternWav() {
 
     for (let step = 0; step < state.stepCount; step += 1) {
       const when = 0.025 + step * stepDuration + (step % 2 ? stepDuration * state.swing / 100 : 0);
-      TRACKS.forEach((track, trackIndex) => {
-        if (isTrackMuted(trackIndex) || !state.pattern[trackIndex][step]) return;
-        synthesizeVoice(engine, state.trackVoices[trackIndex], {
-          when,
-          velocity: state.accents[trackIndex][step] ? 1.28 : 1,
-          output,
-          effects: state.effects,
-          pitchOffset: noteSemitoneOffset(trackIndex, step),
-        });
+      TRACKS.forEach((_, trackIndex) => {
+        const swingRatio = state.swing / 100;
+        const stepSpan = stepDuration * (step % 2 ? 1 - swingRatio : 1 + swingRatio);
+        schedulePatternVoice(engine, trackIndex, step, when, stepSpan, output);
       });
       if (loopActive) scheduleLoopStep(step, when, output, engine);
     }
 
     const rendered = await context.startRendering();
+    disconnectGateNodes(engine);
     disconnectVoicePatchBuses(engine, output);
     const blob = encodeWav(rendered);
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -2283,6 +2649,17 @@ document.addEventListener("keydown", (event) => {
 document.querySelector("#tap-tempo").addEventListener("click", tapTempo);
 document.querySelector("#apply-track-utility").addEventListener("click", applyTrackUtility);
 document.querySelector("#duplicate-pattern").addEventListener("click", duplicatePattern);
+document.querySelectorAll(".pattern-bank-button").forEach((button) => {
+  button.addEventListener("click", () => switchPatternBank(Number(button.dataset.patternBank)));
+});
+document.querySelector("#copy-pattern-bank").addEventListener("click", copyPatternBank);
+document.querySelector("#song-mode").addEventListener("click", (event) => {
+  songMode = !songMode;
+  songTransitioning = false;
+  syncPatternBankUi();
+  event.currentTarget.setAttribute("aria-pressed", String(songMode));
+  setStatus(songMode ? "MODO CANCIÓN · CAMBIO AUTOMÁTICO AL FINAL DEL PATRÓN" : "MODO CANCIÓN DESACTIVADO");
+});
 document.querySelector("#accent-mode").addEventListener("click", (event) => {
   accentMode = !accentMode;
   event.currentTarget.setAttribute("aria-pressed", String(accentMode));
@@ -2335,8 +2712,13 @@ document.querySelector("#clear-pattern").addEventListener("click", () => {
   pushSequenceUndo();
   state.pattern = TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false));
   state.accents = TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false));
+  state.velocities = makeStepValues(100);
+  state.probabilities = makeStepValues(100);
+  state.ratchets = makeStepValues(1);
+  state.gateLengths = makeStepValues(100);
   state.notes = makeNotes();
   stepButtons.forEach((button) => updateStepButton(button, Number(button.dataset.track), Number(button.dataset.step)));
+  syncSelectedStepEditors();
   syncNoteControls();
   markCustom();
   saveState();
@@ -2485,6 +2867,18 @@ document.querySelectorAll(".live-pad").forEach((button) => {
         console.error("No se pudo disparar el pad:", error);
       }
     }
+  });
+});
+
+STEP_EDITOR_CONFIG.forEach(({ selector, field }) => {
+  const input = document.querySelector(selector);
+  const update = () => updateSelectedStepValue(field, Number(input.value));
+  input.addEventListener("input", update);
+  input.addEventListener("change", finishStepEditorEdit);
+  input.addEventListener("pointerup", finishStepEditorEdit);
+  input.addEventListener("pointercancel", finishStepEditorEdit);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") finishStepEditorEdit();
   });
 });
 
