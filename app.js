@@ -1321,12 +1321,13 @@ function buildSequencer() {
     control.className = "track-control";
     const name = document.createElement("span");
     name.className = `track-name ${track.color}`;
-    name.textContent = track.name;
+    name.textContent = trackSoundName(trackIndex);
+    name.title = name.textContent;
     const mute = document.createElement("button");
     mute.type = "button";
     mute.className = "mute-button";
     mute.textContent = "M";
-    mute.setAttribute("aria-label", `Silenciar pista ${track.name}`);
+    mute.setAttribute("aria-label", `Silenciar pista ${name.textContent}`);
     mute.setAttribute("aria-pressed", String(state.mutes[trackIndex]));
     mute.addEventListener("click", () => {
       state.mutes[trackIndex] = !state.mutes[trackIndex];
@@ -1339,7 +1340,7 @@ function buildSequencer() {
     control.append(name, mute);
     const voiceSelect = document.createElement("select");
     voiceSelect.className = "track-voice";
-    voiceSelect.setAttribute("aria-label", `Sonido de pista ${track.name}`);
+    voiceSelect.setAttribute("aria-label", `Sonido de pista ${name.textContent}`);
     Object.entries(PAD_BANKS).forEach(([bankName, pads]) => {
       const group = document.createElement("optgroup");
       group.label = PAD_BANK_LABELS[bankName];
@@ -1355,6 +1356,13 @@ function buildSequencer() {
     voiceSelect.value = state.trackVoices[trackIndex];
     voiceSelect.addEventListener("change", () => {
       state.trackVoices[trackIndex] = voiceSelect.value;
+      name.textContent = trackSoundName(trackIndex);
+      name.title = name.textContent;
+      mute.setAttribute("aria-label", `Silenciar pista ${name.textContent}`);
+      voiceSelect.setAttribute("aria-label", `Sonido de pista ${name.textContent}`);
+      for (let step = 0; step < state.stepCount; step += 1) {
+        updateStepButton(stepButtons[trackIndex * state.stepCount + step], trackIndex, step);
+      }
       markCustom();
       saveState();
     });
@@ -1408,7 +1416,7 @@ function updateStepButton(button, trackIndex, step) {
   button.classList.toggle("active", state.pattern[trackIndex][step]);
   button.classList.toggle("accent", state.accents[trackIndex][step]);
   button.setAttribute("aria-pressed", String(state.pattern[trackIndex][step]));
-  button.setAttribute("aria-label", `${TRACKS[trackIndex].name}, paso ${step + 1}${state.pattern[trackIndex][step] ? ", activo" : ", inactivo"}${state.accents[trackIndex][step] ? ", acento" : ""}`);
+  button.setAttribute("aria-label", `${trackSoundName(trackIndex)}, paso ${step + 1}${state.pattern[trackIndex][step] ? ", activo" : ", inactivo"}${state.accents[trackIndex][step] ? ", acento" : ""}`);
 }
 
 function randomizePattern() {
@@ -1497,6 +1505,10 @@ function voiceName(name) {
     if (pad) return pad.name;
   }
   return TRACK_EXTRA_VOICES.find((entry) => entry.voice === name)?.name || name.toUpperCase();
+}
+
+function trackSoundName(trackIndex) {
+  return voiceName(state.trackVoices[trackIndex]);
 }
 
 function syncSelectedVoice() {
