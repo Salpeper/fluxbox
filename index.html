@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#111518">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="FLUXBOX">
+    <link rel="icon" href="./icon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <title>FLUXBOX FB-2084 — Groove system</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./app.js"></script>
+  </head>
+  <body>
+    <main class="machine" aria-label="FLUXBOX FB-2084 groovebox">
+      <header class="top-plate">
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+          <div>
+            <p class="eyebrow">INSTRUMENTO DE SÍNTESIS · SERIE 08</p>
+            <h1>FLUXBOX <span>FB-2084</span></h1>
+          </div>
+        </div>
+        <div class="plate-meta">
+          <span class="status-light" id="audio-light" aria-hidden="true"></span>
+          <span id="audio-status" role="status" aria-live="polite">LISTA · SÍNTESIS LOCAL</span>
+          <span class="phase-stamp">RHYTHM / TEXTURE / DRIVE</span>
+        </div>
+      </header>
+
+      <section class="upper-console" aria-label="Transporte y máster">
+        <div class="transport-panel panel">
+          <div class="panel-cap">
+            <p class="eyebrow">TRANSPORTE · SEC. A</p>
+            <label class="preset-select" for="preset">
+              <span>ESCENA</span>
+              <select id="preset" aria-label="Escena sonora">
+                <option value="discoteque">DISCOTEQUE</option>
+                <option value="nebulosa">NEBULOSA</option>
+                <option value="cinta">CINTA</option>
+                <option value="custom" disabled>USUARIO</option>
+              </select>
+            </label>
+          </div>
+          <div class="transport-controls">
+            <button class="transport-button play-button" id="play-toggle" type="button" aria-label="Iniciar secuenciador" aria-pressed="false">
+              <span class="play-icon" aria-hidden="true">▶</span><span>PLAY</span>
+            </button>
+            <button class="transport-button stop-button" id="stop" type="button" aria-label="Detener transporte">
+              <span aria-hidden="true">■</span><span>STOP</span>
+            </button>
+            <label class="transport-dial bpm-control" for="bpm">
+              <span class="control-name">TEMPO</span>
+              <span class="led-readout"><span id="bpm-value">118</span><small>BPM</small></span>
+              <input id="bpm" type="range" min="60" max="180" value="118" step="1" aria-label="Tempo, pulsos por minuto">
+            </label>
+            <label class="transport-dial swing-control" for="swing">
+              <span class="control-name">SWING</span>
+              <span class="led-readout"><span id="swing-value">12</span><small>%</small></span>
+              <input id="swing" type="range" min="0" max="60" value="12" step="1" aria-label="Swing, porcentaje">
+            </label>
+            <button class="utility-button" id="clear-pattern" type="button" aria-label="Limpiar pasos del patrón">CLR<br><small>PATRÓN</small></button>
+          </div>
+        </div>
+
+        <section class="master-panel panel" aria-label="Sección máster">
+          <div class="panel-cap">
+            <div><p class="eyebrow">BUS DE SALIDA · ANALÓGICO MODELADO</p><h2>Sección máster</h2></div>
+            <div class="signal-route" aria-label="Ruta de señal">IN <i></i> FILTER <i></i> DRIVE <i></i> COMP <i></i> OUT</div>
+          </div>
+          <div class="master-controls">
+            <label class="control-cell cutoff-control" for="cutoff">
+              <span class="control-name">CUTOFF</span><span class="control-value" id="cutoff-value">18.0 kHz</span>
+              <input id="cutoff" type="range" min="0" max="1000" value="1000" step="1" aria-label="Frecuencia de corte, 200 Hz a 18 kHz">
+              <span class="control-scale"><span>200 Hz</span><span>18 kHz</span></span>
+            </label>
+            <label class="control-cell" for="resonance">
+              <span class="control-name">RESONANCIA</span><span class="control-value" id="resonance-value">0.7</span>
+              <input id="resonance" type="range" min="0.1" max="12" value="0.7" step="0.1" aria-label="Resonancia del filtro máster">
+              <span class="control-scale"><span>SUAVE</span><span>RESO</span></span>
+            </label>
+            <label class="control-cell drive-control" for="drive">
+              <span class="control-name">DRIVE</span><span class="control-value" id="drive-value">12%</span>
+              <input id="drive" type="range" min="0" max="100" value="12" step="1" aria-label="Saturación de salida">
+              <span class="control-scale"><span>CLEAN</span><span>CRUSH</span></span>
+            </label>
+            <label class="control-cell volume-control" for="volume">
+              <span class="control-name">SALIDA</span><span class="control-value" id="volume-value">72%</span>
+              <input id="volume" type="range" min="0" max="100" value="72" step="1" aria-label="Volumen maestro">
+              <span class="control-scale"><span>MUTE</span><span>0 dB</span></span>
+            </label>
+            <div class="meter-cell" aria-label="Medidor de salida">
+              <span class="control-name">NIVEL</span>
+              <div class="meter" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+              <span class="control-scale"><span>−24</span><span>PEAK</span></span>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <section class="sequencer-panel panel" aria-label="Secuenciador por pasos">
+        <div class="section-heading">
+          <div><p class="eyebrow">01 — PATRÓN · 8 PISTAS / 16 PASOS</p><h2>Secuenciador</h2></div>
+          <div class="sequence-legend"><span><i class="legend-on"></i>ACTIVO</span><span><i class="legend-accent"></i>ACENTO · PULSACIÓN LARGA</span></div>
+        </div>
+        <div class="sequencer-scroll">
+          <div class="sequencer" id="sequencer" role="grid" aria-label="Pasos del patrón"></div>
+        </div>
+      </section>
+
+      <section class="lower-console" aria-label="Pads, texturas y efectos">
+        <section class="pads-panel panel" aria-label="Pads de interpretación">
+          <div class="section-heading compact-heading">
+            <div><p class="eyebrow">02 — INTERPRETACIÓN EN VIVO</p><h2>Pads</h2></div>
+            <div class="pad-panel-tools">
+              <span class="section-note">MULTI-TOUCH / DISPARO DIRECTO</span>
+              <button class="loop-toggle" id="loop-pad" type="button" aria-label="Alternar loop ácido de un compás" aria-pressed="false">
+                <i aria-hidden="true"></i><span>ACID LOOP</span><small id="loop-state">1 BAR · OFF</small>
+              </button>
+            </div>
+          </div>
+          <div class="pad-grid">
+            <button class="live-pad pad-kick" data-sound="kick" type="button" aria-label="Pad bombo"><span class="pad-index">01</span><strong>KICK</strong><small>909 · SUB</small></button>
+            <button class="live-pad pad-snare" data-sound="snare" type="button" aria-label="Pad caja"><span class="pad-index">02</span><strong>SNARE</strong><small>NOISE · BODY</small></button>
+            <button class="live-pad pad-clap" data-sound="clap" type="button" aria-label="Pad palmada"><span class="pad-index">03</span><strong>CLAP</strong><small>ROOM SNAP</small></button>
+            <button class="live-pad pad-hat" data-sound="hatClosed" type="button" aria-label="Pad charles cerrado"><span class="pad-index">04</span><strong>CLOSED HAT</strong><small>SHORT NOISE</small></button>
+            <button class="live-pad pad-bass" data-sound="bass" type="button" aria-label="Pad bajo"><span class="pad-index">05</span><strong>BASS</strong><small>FILTER PLUCK</small></button>
+            <button class="live-pad pad-chord" data-sound="chord" type="button" aria-label="Pad acorde menor séptima"><span class="pad-index">06</span><strong>MIN7 STAB</strong><small>4-VOICE CHORD</small></button>
+            <button class="live-pad pad-lead" data-sound="lead" type="button" aria-label="Pad lead doble sierra"><span class="pad-index">07</span><strong>DETUNE</strong><small>DUAL SAW</small></button>
+            <button class="live-pad pad-fx" data-sound="burst" type="button" aria-label="Pad ráfaga de ruido"><span class="pad-index">08</span><strong>NOISE FX</strong><small>WHITE BURST</small></button>
+          </div>
+        </section>
+
+        <div class="side-rack">
+          <section class="noise-panel panel" aria-label="Máquina de ruido">
+            <div class="section-heading compact-heading">
+              <div><p class="eyebrow">03 — CAPA AMBIENTE · CROSSFADE</p><h2>Máquina de ruido</h2></div>
+            </div>
+            <div class="texture-grid">
+              <button class="texture-button" data-texture="vinyl" type="button" aria-pressed="false"><span class="texture-led"></span><strong>VINILO</strong><small>CRACKLE / LOW</small></button>
+              <button class="texture-button" data-texture="tape" type="button" aria-pressed="false"><span class="texture-led"></span><strong>CINTA</strong><small>HISS / WOW</small></button>
+              <button class="texture-button" data-texture="rain" type="button" aria-pressed="false"><span class="texture-led"></span><strong>LLUVIA</strong><small>FILTERED NOISE</small></button>
+              <button class="texture-button" data-texture="space" type="button" aria-pressed="false"><span class="texture-led"></span><strong>ESPACIO</strong><small>DETUNE DRONE</small></button>
+            </div>
+            <label class="rack-slider" for="noise-level"><span class="control-name">NIVEL DE TEXTURA</span><span class="control-value" id="noise-value">28%</span><input id="noise-level" type="range" min="0" max="100" value="28" aria-label="Nivel de la máquina de ruido"></label>
+          </section>
+
+          <section class="effects-panel panel" aria-label="Efectos de salida">
+            <div class="section-heading compact-heading">
+              <div><p class="eyebrow">04 — TIEMPO / MOVIMIENTO</p><h2>Efectos</h2></div>
+            </div>
+            <div class="effect-row">
+              <label class="effect-control" for="delay-amount">
+                <span class="control-name">DELAY</span><span class="control-value" id="delay-value">22%</span>
+                <input id="delay-amount" type="range" min="0" max="65" value="22" aria-label="Nivel de delay">
+              </label>
+              <label class="effect-control division-control" for="delay-division"><span class="control-name">SYNC</span>
+                <select id="delay-division" aria-label="División rítmica del delay"><option value="0.5">1/8</option><option value="1">1/4</option><option value="2">1/2</option></select>
+              </label>
+              <label class="effect-control" for="phaser-amount">
+                <span class="control-name">PHASER</span><span class="control-value" id="phaser-value">18%</span>
+                <input id="phaser-amount" type="range" min="0" max="100" value="18" aria-label="Nivel de phaser">
+              </label>
+              <button class="pump-toggle" id="pump-toggle" type="button" aria-pressed="true"><i aria-hidden="true"></i><span>PUMP</span><small>KICK DUCK</small></button>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <footer class="machine-foot">
+        <span class="screw" aria-hidden="true"></span>
+        <span>FLUXBOX AUDIO SYSTEMS</span>
+        <span>GUARDADO LOCAL · SIN RED / SIN SAMPLES</span>
+        <span class="screw" aria-hidden="true"></span>
+      </footer>
+    </main>
+  </body>
+</html>

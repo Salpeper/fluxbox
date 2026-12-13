@@ -1,0 +1,1005 @@
+const STORAGE_KEY = "fluxbox-fb2084-v1";
+const STEP_COUNT = 16;
+const LOOKAHEAD_SECONDS = 0.12;
+const SCHEDULER_INTERVAL_MS = 25;
+
+const TRACKS = [
+  { id: "kick", name: "KICK", voice: "kick", color: "amber" },
+  { id: "snare", name: "SNARE", voice: "snare", color: "pink" },
+  { id: "clap", name: "CLAP", voice: "clap", color: "pink" },
+  { id: "closedHat", name: "CLOSED HAT", voice: "hatClosed", color: "ice" },
+  { id: "openHat", name: "OPEN HAT", voice: "hatOpen", color: "ice" },
+  { id: "bass", name: "BASS", voice: "bass", color: "cyan" },
+  { id: "stab", name: "MIN7 STAB", voice: "chord", color: "violet" },
+  { id: "fx", name: "NOISE FX", voice: "sweep", color: "coral" },
+];
+
+const PRESETS = {
+  discoteque: {
+    name: "DISCOTEQUE",
+    bpm: 118,
+    swing: 12,
+    master: { cutoff: 14200, resonance: 0.8, drive: 17, volume: 72 },
+    effects: { delay: 19, division: 0.5, phaser: 14, pump: true },
+    noise: { level: 20, textures: {} },
+    steps: {
+      kick: [0, 4, 8, 12], snare: [4, 12], clap: [4, 12],
+      closedHat: [2, 6, 10, 14], openHat: [6, 14],
+      bass: [0, 3, 7, 8, 11, 15], stab: [2, 10], fx: [15],
+    },
+  },
+  nebulosa: {
+    name: "NEBULOSA",
+    bpm: 104,
+    swing: 23,
+    master: { cutoff: 7800, resonance: 2.4, drive: 9, volume: 68 },
+    effects: { delay: 34, division: 1, phaser: 46, pump: false },
+    noise: { level: 31, textures: { space: true } },
+    steps: {
+      kick: [0, 7, 10], snare: [4, 12], clap: [12],
+      closedHat: [2, 5, 6, 10, 13, 14], openHat: [7, 15],
+      bass: [0, 5, 8, 11, 14], stab: [3, 7, 11, 15], fx: [6, 14],
+    },
+  },
+  cinta: {
+    name: "CINTA",
+    bpm: 92,
+    swing: 31,
+    master: { cutoff: 5100, resonance: 1.6, drive: 27, volume: 74 },
+    effects: { delay: 13, division: 0.5, phaser: 8, pump: true },
+    noise: { level: 38, textures: { tape: true, vinyl: true } },
+    steps: {
+      kick: [0, 6, 8, 14], snare: [4, 12], clap: [12],
+      closedHat: [1, 3, 5, 7, 9, 11, 13, 15], openHat: [7, 15],
+      bass: [0, 2, 6, 8, 10, 14], stab: [4, 11], fx: [3, 15],
+    },
+  },
+};
+
+const audioStatus = document.querySelector("#audio-status");
+const audioLight = document.querySelector("#audio-light");
+const meter = document.querySelector(".meter");
+const stepButtons = [];
+let audio = null;
+let meterFrame = 0;
+let meterTimer = 0;
+let saveTimer = 0;
+let schedulerTimer = 0;
+let animationFrame = 0;
+let nextStepTime = 0;
+let currentStep = 0;
+let playing = false;
+let loopActive = false;
+let runBus = null;
+const visualEvents = [];
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function makePattern(definitions) {
+  return TRACKS.map((track) =>
+    Array.from({ length: STEP_COUNT }, (_, step) => definitions[track.id]?.includes(step) ?? false),
+  );
+}
+
+function presetState(presetName = "discoteque") {
+  const preset = PRESETS[presetName];
+  return {
+    schema: 1,
+    preset: presetName,
+    bpm: preset.bpm,
+    swing: preset.swing,
+    pattern: makePattern(preset.steps),
+    accents: TRACKS.map(() => Array(STEP_COUNT).fill(false)),
+    mutes: TRACKS.map(() => false),
+    master: { ...preset.master },
+    effects: { ...preset.effects },
+    noise: { level: preset.noise.level, textures: { ...preset.noise.textures } },
+  };
+}
+
+function validMatrix(matrix) {
+  return Array.isArray(matrix)
+    && matrix.length === TRACKS.length
+    && matrix.every((row) => Array.isArray(row) && row.length === STEP_COUNT && row.every((cell) => typeof cell === "boolean"));
+}
+
+function restoreState() {
+  try {
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (!stored) return presetState();
+    const saved = JSON.parse(stored);
+    if (!saved || saved.schema !== 1 || !validMatrix(saved.pattern) || !validMatrix(saved.accents)
+      || !Array.isArray(saved.mutes) || saved.mutes.length !== TRACKS.length
+      || typeof saved.master !== "object" || typeof saved.effects !== "object" || typeof saved.noise !== "object") {
+      throw new Error("El estado guardado no coincide con FLUXBOX v1.");
+    }
+
+    const restored = presetState(PRESETS[saved.preset] ? saved.preset : "discoteque");
+    restored.preset = PRESETS[saved.preset] ? saved.preset : "custom";
+    restored.bpm = clamp(Number(saved.bpm) || restored.bpm, 60, 180);
+    restored.swing = clamp(Number(saved.swing) || 0, 0, 60);
+    restored.pattern = saved.pattern;
+    restored.accents = saved.accents;
+    restored.mutes = saved.mutes.map(Boolean);
+    restored.master = {
+      cutoff: clamp(Number(saved.master.cutoff) || 18000, 200, 18000),
+      resonance: clamp(Number(saved.master.resonance) || 0.7, 0.1, 12),
+      drive: clamp(Number(saved.master.drive) || 0, 0, 100),
+      volume: clamp(Number(saved.master.volume) || 0, 0, 100),
+    };
+    restored.effects = {
+      delay: clamp(Number(saved.effects.delay) || 0, 0, 65),
+      division: [0.5, 1, 2].includes(Number(saved.effects.division)) ? Number(saved.effects.division) : 0.5,
+      phaser: clamp(Number(saved.effects.phaser) || 0, 0, 100),
+      pump: Boolean(saved.effects.pump),
+    };
+    const textures = saved.noise.textures || {};
+    restored.noise = {
+      level: clamp(Number(saved.noise.level) || 0, 0, 100),
+      textures: Object.fromEntries(["vinyl", "tape", "rain", "space"].map((name) => [name, Boolean(textures[name])])),
+    };
+    return restored;
+  } catch (error) {
+    setStatus("ERROR AL RECUPERAR EL ESTADO LOCAL", "error");
+    console.error("No se pudo recuperar el estado de FLUXBOX:", error);
+    return presetState();
+  }
+}
+
+let state = restoreState();
+
+function setStatus(message, kind = "ready") {
+  audioStatus.textContent = message;
+  audioLight.classList.toggle("error", kind === "error");
+  audioLight.classList.toggle("ready", kind === "ready");
+}
+
+function saveState() {
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    } catch (error) {
+      setStatus("ERROR AL GUARDAR EN ESTE DISPOSITIVO", "error");
+      console.error("No se pudo guardar el proyecto en localStorage:", error);
+    }
+  }, 100);
+}
+
+function markCustom() {
+  state.preset = "custom";
+  document.querySelector("#preset").value = "custom";
+}
+
+function makeDriveCurve(amount) {
+  const curve = new Float32Array(2048);
+  const drive = 1 + amount * 18;
+  const normalization = Math.tanh(drive);
+  for (let index = 0; index < curve.length; index += 1) {
+    const x = (index * 2) / (curve.length - 1) - 1;
+    curve[index] = Math.tanh(drive * x) / normalization;
+  }
+  return curve;
+}
+
+function createNoiseBuffer(context, duration = 1) {
+  const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * duration), context.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let index = 0; index < data.length; index += 1) data[index] = Math.random() * 2 - 1;
+  return buffer;
+}
+
+function createCrackleBuffer(context) {
+  const buffer = context.createBuffer(1, Math.ceil(context.sampleRate * 2), context.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let index = 0; index < data.length; index += 1) {
+    data[index] = Math.random() < 0.0014 ? (Math.random() * 2 - 1) * 0.9 : 0;
+  }
+  return buffer;
+}
+
+function createAudioEngine() {
+  const AudioContext = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContext) throw new Error("Este navegador no ofrece Web Audio API.");
+
+  const context = new AudioContext({ latencyHint: "interactive" });
+  const liveBus = context.createGain();
+  const inputBus = context.createGain();
+  const pumpGain = context.createGain();
+  const masterGain = context.createGain();
+  const masterFilter = context.createBiquadFilter();
+  const shaper = context.createWaveShaper();
+  const compressor = context.createDynamicsCompressor();
+  const analyser = context.createAnalyser();
+  const noiseBuffer = createNoiseBuffer(context);
+
+  liveBus.connect(inputBus);
+  inputBus.connect(pumpGain);
+  pumpGain.connect(masterGain);
+  masterGain.connect(masterFilter);
+  masterFilter.connect(shaper);
+  shaper.connect(compressor);
+  compressor.connect(analyser);
+  analyser.connect(context.destination);
+
+  masterFilter.type = "lowpass";
+  masterFilter.Q.value = 0.7;
+  shaper.oversample = "4x";
+  compressor.threshold.value = -12;
+  compressor.knee.value = 12;
+  compressor.ratio.value = 3;
+  compressor.attack.value = 0.003;
+  compressor.release.value = 0.18;
+  analyser.fftSize = 128;
+  analyser.smoothingTimeConstant = 0.7;
+
+  const delaySend = context.createGain();
+  const delay = context.createDelay(2.5);
+  const delayFeedback = context.createGain();
+  const delayWet = context.createGain();
+  inputBus.connect(delaySend);
+  delaySend.connect(delay);
+  delay.connect(delayFeedback);
+  delayFeedback.connect(delay);
+  delay.connect(delayWet);
+  delayWet.connect(pumpGain);
+
+  const phaserSend = context.createGain();
+  const allpassA = context.createBiquadFilter();
+  const allpassB = context.createBiquadFilter();
+  const phaserWet = context.createGain();
+  const phaserLfo = context.createOscillator();
+  const phaserDepth = context.createGain();
+  allpassA.type = "allpass";
+  allpassA.frequency.value = 720;
+  allpassA.Q.value = 0.8;
+  allpassB.type = "allpass";
+  allpassB.frequency.value = 1380;
+  allpassB.Q.value = 0.8;
+  phaserLfo.frequency.value = 0.42;
+  phaserDepth.gain.value = 420;
+  inputBus.connect(phaserSend);
+  phaserSend.connect(allpassA);
+  allpassA.connect(allpassB);
+  allpassB.connect(phaserWet);
+  phaserWet.connect(pumpGain);
+  phaserLfo.connect(phaserDepth);
+  phaserDepth.connect(allpassA.frequency);
+  phaserLfo.start();
+
+  return {
+    context, liveBus, inputBus, pumpGain, masterGain, masterFilter, shaper, compressor,
+    analyser, noiseBuffer, delay, delaySend, delayFeedback, delayWet,
+    phaserSend, phaserWet, phaserLfo, noises: new Map(),
+  };
+}
+
+function getEngine() {
+  if (!audio) audio = createAudioEngine();
+  if (audio.context.state === "suspended") {
+    audio.context.resume().catch((error) => {
+      setStatus(`NO SE PUDO INICIAR EL AUDIO · ${error.message}`, "error");
+      console.error("No se pudo reanudar AudioContext:", error);
+    });
+  }
+  if (audio.context.state !== "running") {
+    audio.context.addEventListener("statechange", () => {
+      if (audio?.context.state === "running") setStatus(`MOTOR ACTIVO · ${Math.round(audio.context.sampleRate / 1000)} kHz`);
+    }, { once: true });
+  }
+  applyEngineState();
+  return audio;
+}
+
+function envelope(param, start, peak, end, attack, decay) {
+  param.cancelScheduledValues(start);
+  param.setValueAtTime(0.0001, start);
+  param.linearRampToValueAtTime(peak, start + attack);
+  param.exponentialRampToValueAtTime(Math.max(end, 0.0001), start + attack + decay);
+}
+
+function tone(engine, {
+  frequency, endFrequency, type = "sine", start, duration, level, attack = 0.004,
+  detune = 0, output = engine.liveBus, velocity = 1,
+}) {
+  const { context } = engine;
+  const oscillator = context.createOscillator();
+  const gain = context.createGain();
+  oscillator.type = type;
+  oscillator.frequency.setValueAtTime(frequency, start);
+  if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(endFrequency, start + duration);
+  oscillator.detune.value = detune;
+  envelope(gain.gain, start, level * velocity, 0.0001, attack, duration);
+  oscillator.connect(gain);
+  gain.connect(output);
+  oscillator.start(start);
+  oscillator.stop(start + duration + attack + 0.025);
+  oscillator.onended = () => {
+    oscillator.disconnect();
+    gain.disconnect();
+  };
+}
+
+function noiseVoice(engine, {
+  start, duration, level, highpass = 0, lowpass = 20000, attack = 0.002, bands = 1,
+  output = engine.liveBus, velocity = 1,
+}) {
+  const { context } = engine;
+  const source = context.createBufferSource();
+  const gain = context.createGain();
+  source.buffer = engine.noiseBuffer;
+  let filter;
+  if (bands > 1) {
+    filter = context.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.setValueAtTime(lowpass, start);
+    filter.Q.value = 0.85;
+  } else {
+    filter = context.createBiquadFilter();
+    filter.type = highpass ? "highpass" : "lowpass";
+    filter.frequency.setValueAtTime(highpass || lowpass, start);
+    filter.Q.value = 0.7;
+  }
+  envelope(gain.gain, start, level * velocity, 0.0001, attack, duration);
+  source.connect(filter);
+  filter.connect(gain);
+  gain.connect(output);
+  source.start(start);
+  source.stop(start + duration + attack + 0.025);
+  source.onended = () => {
+    source.disconnect();
+    filter.disconnect();
+    gain.disconnect();
+  };
+}
+
+function playFilteredStack(engine, {
+  start, frequencies, duration, level, cutoffStart, cutoffEnd, detune = 0,
+  output = engine.liveBus, velocity = 1,
+}) {
+  const { context } = engine;
+  const filter = context.createBiquadFilter();
+  const voiceGain = context.createGain();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(cutoffStart, start);
+  filter.frequency.exponentialRampToValueAtTime(cutoffEnd, start + duration);
+  filter.Q.value = 2.2;
+  envelope(voiceGain.gain, start, level * velocity, 0.0001, 0.008, duration);
+  filter.connect(voiceGain);
+  voiceGain.connect(output);
+
+  const oscillators = frequencies.map((frequency, index) => {
+    const oscillator = context.createOscillator();
+    oscillator.type = "sawtooth";
+    oscillator.frequency.setValueAtTime(frequency, start);
+    oscillator.detune.value = index % 2 === 0 ? -detune : detune;
+    oscillator.connect(filter);
+    oscillator.start(start);
+    oscillator.stop(start + duration + 0.04);
+    return oscillator;
+  });
+  oscillators[0].onended = () => {
+    oscillators.forEach((oscillator) => oscillator.disconnect());
+    filter.disconnect();
+    voiceGain.disconnect();
+  };
+}
+
+function triggerPump(engine, start) {
+  if (!state.effects.pump) return;
+  const param = engine.pumpGain.gain;
+  param.cancelScheduledValues(start);
+  param.setValueAtTime(0.42, start);
+  param.setTargetAtTime(1, start + 0.045, 0.11);
+}
+
+function playVoice(name, { when, velocity = 1, output } = {}) {
+  if (!audio || audio.context.state === "suspended") getEngine();
+  const engine = audio;
+  const start = when ?? engine.context.currentTime + 0.008;
+  const destination = output || engine.liveBus;
+
+  switch (name) {
+    case "kick":
+      tone(engine, { frequency: 150, endFrequency: 45, start, duration: 0.19, level: 0.92, velocity, output: destination });
+      tone(engine, { frequency: 1200, endFrequency: 180, type: "triangle", start, duration: 0.012, level: 0.13, attack: 0.001, velocity, output: destination });
+      triggerPump(engine, start);
+      break;
+    case "snare":
+      noiseVoice(engine, { start, duration: 0.17, level: 0.43, bands: 2, lowpass: 1800, attack: 0.003, velocity, output: destination });
+      tone(engine, { frequency: 185, endFrequency: 125, type: "triangle", start, duration: 0.11, level: 0.22, velocity, output: destination });
+      break;
+    case "clap":
+      [0, 0.018, 0.038, 0.06].forEach((offset, index) => {
+        noiseVoice(engine, {
+          start: start + offset, duration: 0.09, level: 0.2 - index * 0.022,
+          bands: 2, lowpass: 1100, attack: 0.001, velocity, output: destination,
+        });
+      });
+      noiseVoice(engine, { start: start + 0.07, duration: 0.15, level: 0.25, bands: 2, lowpass: 1100, attack: 0.002, velocity, output: destination });
+      break;
+    case "hatClosed":
+      noiseVoice(engine, { start, duration: 0.07, level: 0.19, highpass: 6800, attack: 0.001, velocity, output: destination });
+      break;
+    case "hatOpen":
+      noiseVoice(engine, { start, duration: 0.42, level: 0.16, highpass: 5700, attack: 0.002, velocity, output: destination });
+      break;
+    case "bass": {
+      const { context } = engine;
+      const filter = context.createBiquadFilter();
+      const voiceGain = context.createGain();
+      const saw = context.createOscillator();
+      const sub = context.createOscillator();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(2400, start);
+      filter.frequency.exponentialRampToValueAtTime(180, start + 0.31);
+      filter.Q.value = 7;
+      saw.type = "sawtooth";
+      saw.frequency.setValueAtTime(110, start);
+      sub.type = "sine";
+      sub.frequency.setValueAtTime(55, start);
+      envelope(voiceGain.gain, start, 0.43 * velocity, 0.0001, 0.004, 0.34);
+      saw.connect(filter);
+      sub.connect(filter);
+      filter.connect(voiceGain);
+      voiceGain.connect(destination);
+      saw.start(start);
+      sub.start(start);
+      saw.stop(start + 0.39);
+      sub.stop(start + 0.39);
+      saw.onended = () => {
+        saw.disconnect();
+        sub.disconnect();
+        filter.disconnect();
+        voiceGain.disconnect();
+      };
+      break;
+    }
+    case "lead":
+      playFilteredStack(engine, {
+        frequencies: [440, 440.8], start, duration: 0.26, level: 0.29,
+        cutoffStart: 5200, cutoffEnd: 900, detune: 7, velocity, output: destination,
+      });
+      break;
+    case "chord":
+      playFilteredStack(engine, {
+        frequencies: [220, 261.63, 329.63, 392], start, duration: 0.29,
+        level: 0.2, cutoffStart: 3600, cutoffEnd: 500, detune: 3, velocity, output: destination,
+      });
+      break;
+    case "sweep": {
+      const { context } = engine;
+      const filter = context.createBiquadFilter();
+      const source = context.createBufferSource();
+      const gain = context.createGain();
+      source.buffer = engine.noiseBuffer;
+      filter.type = "bandpass";
+      filter.frequency.setValueAtTime(250, start);
+      filter.frequency.exponentialRampToValueAtTime(9000, start + 0.9);
+      filter.Q.setValueAtTime(0.8, start);
+      envelope(gain.gain, start, 0.2 * velocity, 0.0001, 0.1, 0.85);
+      source.connect(filter);
+      filter.connect(gain);
+      gain.connect(destination);
+      source.start(start);
+      source.stop(start + 1);
+      source.onended = () => {
+        source.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      };
+      break;
+    }
+    case "burst":
+      noiseVoice(engine, { start, duration: 0.28, level: 0.28, highpass: 950, attack: 0.002, velocity, output: destination });
+      break;
+    default:
+      throw new Error(`Voz de síntesis desconocida: ${name}`);
+  }
+  if (when === undefined) {
+    setStatus(`MOTOR ACTIVO · ${Math.round(engine.context.sampleRate / 1000)} kHz`);
+    animateMeter();
+  }
+}
+
+function createNoiseTexture(engine, name) {
+  const { context } = engine;
+  const mix = context.createGain();
+  const sources = [];
+  mix.gain.value = 0;
+  mix.connect(engine.liveBus);
+
+  if (name === "space") {
+    [55, 55.8].forEach((frequency, index) => {
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.value = frequency;
+      oscillator.detune.value = index === 0 ? -5 : 5;
+      gain.gain.value = 0.12;
+      oscillator.connect(gain);
+      gain.connect(mix);
+      oscillator.start();
+      sources.push(oscillator);
+    });
+  } else {
+    const noise = context.createBufferSource();
+    const filter = context.createBiquadFilter();
+    noise.buffer = name === "vinyl" ? createCrackleBuffer(context) : engine.noiseBuffer;
+    noise.loop = true;
+    if (name === "vinyl") {
+      filter.type = "lowpass";
+      filter.frequency.value = 4200;
+      mix.gain.value = 0.8;
+    } else if (name === "tape") {
+      filter.type = "lowpass";
+      filter.frequency.value = 360;
+      filter.Q.value = 0.5;
+      mix.gain.value = 0.52;
+    } else {
+      filter.type = "highpass";
+      filter.frequency.value = 900;
+      filter.Q.value = 0.65;
+      mix.gain.value = 0.48;
+    }
+    noise.connect(filter);
+    filter.connect(mix);
+    noise.start();
+    sources.push(noise);
+  }
+
+  return { mix, sources };
+}
+
+function updateNoiseLayers() {
+  if (!audio) return;
+  const active = Object.values(state.noise.textures).filter(Boolean).length;
+  const crossfadeLevel = active ? (state.noise.level / 100) * (0.48 / Math.sqrt(active)) : 0;
+  for (const [name, enabled] of Object.entries(state.noise.textures)) {
+    if (enabled && !audio.noises.has(name)) audio.noises.set(name, createNoiseTexture(audio, name));
+    const layer = audio.noises.get(name);
+    if (layer) layer.mix.gain.setTargetAtTime(enabled ? crossfadeLevel : 0, audio.context.currentTime, 0.035);
+  }
+}
+
+function applyEngineState() {
+  if (!audio) return;
+  const now = audio.context.currentTime;
+  audio.masterGain.gain.setTargetAtTime(state.master.volume / 100, now, 0.015);
+  audio.masterFilter.frequency.setTargetAtTime(state.master.cutoff, now, 0.015);
+  audio.masterFilter.Q.setTargetAtTime(state.master.resonance, now, 0.015);
+  audio.shaper.curve = state.master.drive === 0 ? null : makeDriveCurve(state.master.drive / 100);
+  audio.delay.delayTime.setTargetAtTime(clamp((60 / state.bpm) * state.effects.division, 0.02, 2.4), now, 0.02);
+  audio.delayFeedback.gain.setTargetAtTime(0.24, now, 0.02);
+  audio.delaySend.gain.setTargetAtTime(state.effects.delay / 100, now, 0.02);
+  audio.delayWet.gain.setTargetAtTime(state.effects.delay / 100, now, 0.02);
+  audio.phaserSend.gain.setTargetAtTime(state.effects.phaser / 100 * 0.72, now, 0.02);
+  audio.phaserWet.gain.setTargetAtTime(state.effects.phaser / 100 * 0.5, now, 0.02);
+  updateNoiseLayers();
+}
+
+function ensureScheduler() {
+  if (schedulerTimer || (!playing && !loopActive)) return;
+  const engine = getEngine();
+  runBus = engine.context.createGain();
+  runBus.gain.value = 1;
+  runBus.connect(engine.inputBus);
+  nextStepTime = engine.context.currentTime + 0.045;
+  currentStep = 0;
+  schedulerTimer = window.setInterval(scheduleLookahead, SCHEDULER_INTERVAL_MS);
+  animateMeter();
+}
+
+function scheduleLookahead() {
+  if (!audio || !runBus || (!playing && !loopActive)) return;
+  const { context } = audio;
+  const stepDuration = 60 / state.bpm / 4;
+  while (nextStepTime < context.currentTime + LOOKAHEAD_SECONDS) {
+    const step = currentStep;
+    const eventTime = nextStepTime + (step % 2 ? stepDuration * state.swing / 100 : 0);
+
+    if (playing) {
+      TRACKS.forEach((track, trackIndex) => {
+        if (state.mutes[trackIndex] || !state.pattern[trackIndex][step]) return;
+        const velocity = state.accents[trackIndex][step] ? 1.28 : 1;
+        playVoice(track.voice, { when: eventTime, velocity, output: runBus });
+      });
+      visualEvents.push({ time: eventTime, step });
+    }
+
+    if (loopActive) scheduleLoopStep(step, eventTime);
+    nextStepTime += stepDuration;
+    currentStep = (currentStep + 1) % STEP_COUNT;
+  }
+  if (!animationFrame) animationFrame = window.requestAnimationFrame(updatePlayhead);
+}
+
+function scheduleLoopStep(step, when) {
+  if (step % 4 === 0) playVoice("kick", { when, velocity: 0.78, output: runBus });
+  if ([0, 3, 6, 8, 11, 14].includes(step)) playVoice("bass", { when, velocity: 0.72, output: runBus });
+  if ([2, 6, 10, 14].includes(step)) playVoice("hatClosed", { when, velocity: 0.66, output: runBus });
+  if (step === 8) playVoice("chord", { when, velocity: 0.5, output: runBus });
+}
+
+function updatePlayhead() {
+  animationFrame = 0;
+  if (!audio) return;
+  const now = audio.context.currentTime;
+  while (visualEvents.length && visualEvents[0].time <= now) {
+    renderPlayhead(visualEvents.shift().step);
+  }
+  if (schedulerTimer || visualEvents.length) animationFrame = window.requestAnimationFrame(updatePlayhead);
+}
+
+function renderPlayhead(step) {
+  stepButtons.forEach((button) => button.classList.toggle("playhead", Number(button.dataset.step) === step));
+}
+
+function startTransport() {
+  if (playing) return;
+  getEngine();
+  playing = true;
+  document.querySelector("#play-toggle").setAttribute("aria-pressed", "true");
+  document.querySelector("#play-toggle").classList.add("is-playing");
+  setStatus("SECUENCIADOR EN MARCHA");
+  ensureScheduler();
+}
+
+function stopTransport() {
+  playing = false;
+  loopActive = false;
+  window.clearInterval(schedulerTimer);
+  schedulerTimer = 0;
+  if (runBus) {
+    runBus.disconnect();
+    runBus = null;
+  }
+  if (animationFrame) window.cancelAnimationFrame(animationFrame);
+  animationFrame = 0;
+  visualEvents.length = 0;
+  renderPlayhead(-1);
+  document.querySelector("#play-toggle").setAttribute("aria-pressed", "false");
+  document.querySelector("#play-toggle").classList.remove("is-playing");
+  document.querySelector("#loop-pad").setAttribute("aria-pressed", "false");
+  document.querySelector("#loop-state").textContent = "1 BAR · OFF";
+  if (audio) setStatus("TRANSPORTE DETENIDO");
+}
+
+function toggleLoopPad() {
+  getEngine();
+  loopActive = !loopActive;
+  const button = document.querySelector("#loop-pad");
+  button.setAttribute("aria-pressed", String(loopActive));
+  document.querySelector("#loop-state").textContent = loopActive ? "1 BAR · ON" : "1 BAR · OFF";
+  if (loopActive) ensureScheduler();
+  else if (!playing) stopTransport();
+}
+
+function buildSequencer() {
+  const root = document.querySelector("#sequencer");
+  const heading = document.createElement("div");
+  heading.className = "step-header";
+  heading.innerHTML = '<div class="step-header-label">PISTA / MUTE</div>';
+  const numbers = document.createElement("div");
+  numbers.className = "step-grid step-numbers";
+  for (let step = 0; step < STEP_COUNT; step += 1) {
+    const number = document.createElement("span");
+    number.className = `step-number${step % 4 === 0 ? " beat-start" : ""}`;
+    number.textContent = String(step + 1).padStart(2, "0");
+    numbers.append(number);
+  }
+  heading.append(numbers);
+  root.append(heading);
+
+  TRACKS.forEach((track, trackIndex) => {
+    const row = document.createElement("div");
+    row.className = "track-row";
+    row.setAttribute("role", "row");
+    const control = document.createElement("div");
+    control.className = "track-control";
+    const name = document.createElement("span");
+    name.className = `track-name ${track.color}`;
+    name.textContent = track.name;
+    const mute = document.createElement("button");
+    mute.type = "button";
+    mute.className = "mute-button";
+    mute.textContent = "M";
+    mute.setAttribute("aria-label", `Silenciar pista ${track.name}`);
+    mute.setAttribute("aria-pressed", String(state.mutes[trackIndex]));
+    mute.addEventListener("click", () => {
+      state.mutes[trackIndex] = !state.mutes[trackIndex];
+      mute.setAttribute("aria-pressed", String(state.mutes[trackIndex]));
+      mute.classList.toggle("muted", state.mutes[trackIndex]);
+      markCustom();
+      saveState();
+    });
+    mute.classList.toggle("muted", state.mutes[trackIndex]);
+    control.append(name, mute);
+    const grid = document.createElement("div");
+    grid.className = "step-grid";
+    grid.setAttribute("role", "presentation");
+
+    for (let step = 0; step < STEP_COUNT; step += 1) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = `step-button ${track.color}`;
+      if (step % 4 === 0) button.classList.add("beat-start");
+      button.dataset.track = String(trackIndex);
+      button.dataset.step = String(step);
+      button.setAttribute("role", "gridcell");
+      button.setAttribute("aria-label", `${track.name}, paso ${step + 1}`);
+      button.addEventListener("pointerdown", (event) => {
+        event.preventDefault();
+        button.setPointerCapture(event.pointerId);
+        let held = false;
+        const timer = window.setTimeout(() => {
+          held = true;
+          state.accents[trackIndex][step] = !state.accents[trackIndex][step];
+          updateStepButton(button, trackIndex, step);
+          markCustom();
+          saveState();
+        }, 430);
+        const release = (releaseEvent) => {
+          window.clearTimeout(timer);
+          button.removeEventListener("pointerup", release);
+          button.removeEventListener("pointercancel", release);
+          if (!held && releaseEvent.type === "pointerup") {
+            state.pattern[trackIndex][step] = !state.pattern[trackIndex][step];
+            updateStepButton(button, trackIndex, step);
+            markCustom();
+            saveState();
+          }
+        };
+        button.addEventListener("pointerup", release);
+        button.addEventListener("pointercancel", release);
+      });
+      button.addEventListener("keydown", (event) => {
+        if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
+          event.preventDefault();
+          state.pattern[trackIndex][step] = !state.pattern[trackIndex][step];
+          updateStepButton(button, trackIndex, step);
+          markCustom();
+          saveState();
+        }
+      });
+      stepButtons.push(button);
+      grid.append(button);
+      updateStepButton(button, trackIndex, step);
+    }
+    row.append(control, grid);
+    root.append(row);
+  });
+}
+
+function updateStepButton(button, trackIndex, step) {
+  button.classList.toggle("active", state.pattern[trackIndex][step]);
+  button.classList.toggle("accent", state.accents[trackIndex][step]);
+  button.setAttribute("aria-pressed", String(state.pattern[trackIndex][step]));
+  button.setAttribute("aria-label", `${TRACKS[trackIndex].name}, paso ${step + 1}${state.pattern[trackIndex][step] ? ", activo" : ", inactivo"}${state.accents[trackIndex][step] ? ", acento" : ""}`);
+}
+
+function syncControls() {
+  document.querySelector("#preset").value = state.preset;
+  document.querySelector("#bpm").value = String(state.bpm);
+  document.querySelector("#bpm-value").textContent = String(state.bpm);
+  document.querySelector("#swing").value = String(state.swing);
+  document.querySelector("#swing-value").textContent = String(state.swing);
+  const cutoffPosition = Math.round(1000 * Math.log(state.master.cutoff / 200) / Math.log(18000 / 200));
+  document.querySelector("#cutoff").value = String(cutoffPosition);
+  document.querySelector("#cutoff-value").textContent = state.master.cutoff >= 1000
+    ? `${(state.master.cutoff / 1000).toFixed(state.master.cutoff >= 10000 ? 1 : 2)} kHz`
+    : `${Math.round(state.master.cutoff)} Hz`;
+  document.querySelector("#resonance").value = String(state.master.resonance);
+  document.querySelector("#resonance-value").textContent = state.master.resonance.toFixed(1);
+  document.querySelector("#drive").value = String(state.master.drive);
+  document.querySelector("#drive-value").textContent = `${state.master.drive}%`;
+  document.querySelector("#volume").value = String(state.master.volume);
+  document.querySelector("#volume-value").textContent = `${state.master.volume}%`;
+  document.querySelector("#delay-amount").value = String(state.effects.delay);
+  document.querySelector("#delay-value").textContent = `${state.effects.delay}%`;
+  document.querySelector("#delay-division").value = String(state.effects.division);
+  document.querySelector("#phaser-amount").value = String(state.effects.phaser);
+  document.querySelector("#phaser-value").textContent = `${state.effects.phaser}%`;
+  document.querySelector("#pump-toggle").setAttribute("aria-pressed", String(state.effects.pump));
+  document.querySelector("#noise-level").value = String(state.noise.level);
+  document.querySelector("#noise-value").textContent = `${state.noise.level}%`;
+  document.querySelectorAll(".texture-button").forEach((button) => {
+    const enabled = Boolean(state.noise.textures[button.dataset.texture]);
+    button.setAttribute("aria-pressed", String(enabled));
+    button.classList.toggle("is-active", enabled);
+  });
+  TRACKS.forEach((_, trackIndex) => {
+    for (let step = 0; step < STEP_COUNT; step += 1) {
+      updateStepButton(stepButtons[trackIndex * STEP_COUNT + step], trackIndex, step);
+    }
+    const mute = document.querySelectorAll(".mute-button")[trackIndex];
+    mute.classList.toggle("muted", state.mutes[trackIndex]);
+    mute.setAttribute("aria-pressed", String(state.mutes[trackIndex]));
+  });
+  applyEngineState();
+}
+
+function applyPreset(name) {
+  if (!PRESETS[name]) return;
+  const next = presetState(name);
+  state = next;
+  syncControls();
+  saveState();
+  setStatus(`ESCENA CARGADA · ${PRESETS[name].name}`);
+}
+
+function setMasterValue(key, value) {
+  state.master[key] = value;
+  markCustom();
+  applyEngineState();
+  saveState();
+}
+
+function setEffectValue(key, value) {
+  state.effects[key] = value;
+  markCustom();
+  applyEngineState();
+  saveState();
+}
+
+function animateMeter() {
+  if (!audio || meterFrame) return;
+  const levels = new Uint8Array(audio.analyser.frequencyBinCount);
+  const draw = () => {
+    if (!audio) {
+      meter.classList.remove("active");
+      meterFrame = 0;
+      return;
+    }
+    audio.analyser.getByteTimeDomainData(levels);
+    let peak = 0;
+    for (const value of levels) peak = Math.max(peak, Math.abs(value - 128));
+    const litCount = Math.min(12, Math.round(peak / 10));
+    [...meter.children].forEach((segment, index) => segment.classList.toggle("lit", index < litCount));
+    if (peak > 1 || playing || loopActive) meterFrame = window.requestAnimationFrame(draw);
+    else {
+      meterFrame = 0;
+      meterTimer = window.setTimeout(() => {
+        [...meter.children].forEach((segment) => segment.classList.remove("lit"));
+      }, 180);
+    }
+  };
+  meterFrame = window.requestAnimationFrame(draw);
+}
+
+function bindRange(id, callback) {
+  document.querySelector(id).addEventListener("input", (event) => callback(Number(event.currentTarget.value)));
+}
+
+buildSequencer();
+syncControls();
+document.querySelector("#preset").addEventListener("change", (event) => applyPreset(event.currentTarget.value));
+document.querySelector("#play-toggle").addEventListener("click", startTransport);
+document.querySelector("#stop").addEventListener("click", stopTransport);
+document.querySelector("#clear-pattern").addEventListener("click", () => {
+  state.pattern = TRACKS.map(() => Array(STEP_COUNT).fill(false));
+  state.accents = TRACKS.map(() => Array(STEP_COUNT).fill(false));
+  stepButtons.forEach((button) => updateStepButton(button, Number(button.dataset.track), Number(button.dataset.step)));
+  markCustom();
+  saveState();
+});
+
+bindRange("#bpm", (value) => {
+  state.bpm = value;
+  document.querySelector("#bpm-value").textContent = String(value);
+  markCustom();
+  applyEngineState();
+  saveState();
+});
+bindRange("#swing", (value) => {
+  state.swing = value;
+  document.querySelector("#swing-value").textContent = String(value);
+  markCustom();
+  saveState();
+});
+bindRange("#cutoff", (position) => {
+  state.master.cutoff = Math.round(200 * Math.pow(18000 / 200, position / 1000));
+  document.querySelector("#cutoff-value").textContent = state.master.cutoff >= 1000
+    ? `${(state.master.cutoff / 1000).toFixed(state.master.cutoff >= 10000 ? 1 : 2)} kHz`
+    : `${state.master.cutoff} Hz`;
+  setMasterValue("cutoff", state.master.cutoff);
+});
+bindRange("#resonance", (value) => {
+  document.querySelector("#resonance-value").textContent = value.toFixed(1);
+  setMasterValue("resonance", value);
+});
+bindRange("#drive", (value) => {
+  document.querySelector("#drive-value").textContent = `${value}%`;
+  setMasterValue("drive", value);
+});
+bindRange("#volume", (value) => {
+  document.querySelector("#volume-value").textContent = `${value}%`;
+  setMasterValue("volume", value);
+});
+bindRange("#delay-amount", (value) => {
+  document.querySelector("#delay-value").textContent = `${value}%`;
+  setEffectValue("delay", value);
+});
+document.querySelector("#delay-division").addEventListener("change", (event) => setEffectValue("division", Number(event.currentTarget.value)));
+bindRange("#phaser-amount", (value) => {
+  document.querySelector("#phaser-value").textContent = `${value}%`;
+  setEffectValue("phaser", value);
+});
+document.querySelector("#pump-toggle").addEventListener("click", (event) => {
+  state.effects.pump = !state.effects.pump;
+  event.currentTarget.setAttribute("aria-pressed", String(state.effects.pump));
+  markCustom();
+  saveState();
+});
+bindRange("#noise-level", (value) => {
+  state.noise.level = value;
+  document.querySelector("#noise-value").textContent = `${value}%`;
+  markCustom();
+  updateNoiseLayers();
+  saveState();
+});
+document.querySelectorAll(".texture-button").forEach((button) => {
+  button.addEventListener("click", () => {
+    const name = button.dataset.texture;
+    state.noise.textures[name] = !state.noise.textures[name];
+    button.setAttribute("aria-pressed", String(state.noise.textures[name]));
+    button.classList.toggle("is-active", state.noise.textures[name]);
+    getEngine();
+    updateNoiseLayers();
+    markCustom();
+    saveState();
+  });
+});
+
+document.querySelectorAll(".live-pad[data-sound]").forEach((button) => {
+  button.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    button.classList.add("firing");
+    try {
+      playVoice(button.dataset.sound);
+    } catch (error) {
+      setStatus(`ERROR DE AUDIO · ${error.message}`, "error");
+      console.error("No se pudo disparar el pad:", error);
+    }
+  });
+  button.addEventListener("pointerup", () => button.classList.remove("firing"));
+  button.addEventListener("pointercancel", () => button.classList.remove("firing"));
+  button.addEventListener("pointerleave", () => button.classList.remove("firing"));
+  button.addEventListener("keydown", (event) => {
+    if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
+      event.preventDefault();
+      try {
+        playVoice(button.dataset.sound);
+      } catch (error) {
+        setStatus(`ERROR DE AUDIO · ${error.message}`, "error");
+        console.error("No se pudo disparar el pad:", error);
+      }
+    }
+  });
+});
+
+const loopPad = document.querySelector("#loop-pad");
+loopPad.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  toggleLoopPad();
+  loopPad.classList.toggle("firing", loopActive);
+});
+loopPad.addEventListener("pointerup", () => loopPad.classList.toggle("firing", loopActive));
+loopPad.addEventListener("pointercancel", () => loopPad.classList.remove("firing"));
+loopPad.addEventListener("keydown", (event) => {
+  if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
+    event.preventDefault();
+    toggleLoopPad();
+    loopPad.classList.toggle("firing", loopActive);
+  }
+});
+document.querySelector("#stop").addEventListener("click", () => loopPad.classList.remove("firing"));
+
+if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  navigator.serviceWorker.register("./sw.js").catch((error) => {
+    setStatus("APP LISTA · INSTALACIÓN OFFLINE NO DISPONIBLE", "error");
+    console.error("No se pudo registrar el service worker:", error);
+  });
+}
