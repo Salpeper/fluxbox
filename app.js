@@ -1,5 +1,7 @@
 const STORAGE_KEY = "fluxbox-fb2084-v1";
-const STEP_COUNT = 16;
+const DEFAULT_STEP_COUNT = 16;
+const MAX_STEP_COUNT = 64;
+const STEP_LENGTHS = [16, 32, 64];
 const LOOKAHEAD_SECONDS = 0.12;
 const SCHEDULER_INTERVAL_MS = 25;
 
@@ -145,6 +147,81 @@ const PRESETS = {
       bass: [0, 2, 6, 8, 10, 14], stab: [4, 11], fx: [3, 15],
     },
   },
+  overdrive: {
+    name: "OVERDRIVE",
+    bpm: 126,
+    swing: 8,
+    stepCount: 16,
+    master: { cutoff: 11800, resonance: 1.1, drive: 31, volume: 74 },
+    effects: { delay: 16, division: 0.5, phaser: 18, pump: true },
+    noise: { level: 18, textures: {} },
+    steps: {
+      kick: [0, 4, 8, 12], snare: [4, 12], clap: [4, 12],
+      closedHat: [2, 6, 10, 14], openHat: [6, 14],
+      bass: [0, 3, 7, 8, 11, 15], stab: [2, 6, 10, 14], fx: [15],
+    },
+  },
+  acidRun: {
+    name: "ACID RUN",
+    bpm: 130,
+    swing: 17,
+    stepCount: 32,
+    master: { cutoff: 6800, resonance: 4.2, drive: 28, volume: 70 },
+    effects: { delay: 24, division: 0.5, phaser: 12, pump: true },
+    noise: { level: 15, textures: { vinyl: true } },
+    steps: {
+      kick: [0, 4, 8, 12, 16, 20, 24, 28], snare: [4, 12, 20, 28], clap: [4, 12, 28],
+      closedHat: [2, 6, 10, 14, 18, 22, 26, 30], openHat: [6, 14, 22, 30],
+      bass: [0, 3, 7, 8, 11, 15, 16, 19, 23, 24, 27, 31],
+      stab: [2, 10, 18, 26], fx: [15, 31],
+    },
+  },
+  dreamwave: {
+    name: "DREAMWAVE",
+    bpm: 96,
+    swing: 19,
+    stepCount: 32,
+    master: { cutoff: 5400, resonance: 1.8, drive: 8, volume: 68 },
+    effects: { delay: 42, division: 1, phaser: 53, pump: false },
+    noise: { level: 34, textures: { space: true, rain: true } },
+    steps: {
+      kick: [0, 10, 16, 26], snare: [8, 24], clap: [24],
+      closedHat: [2, 6, 10, 14, 18, 22, 26, 30], openHat: [14, 30],
+      bass: [0, 6, 10, 16, 22, 26], stab: [4, 12, 20, 28], fx: [15, 31],
+    },
+  },
+  brokenBeat: {
+    name: "BROKEN BEAT",
+    bpm: 112,
+    swing: 29,
+    stepCount: 32,
+    master: { cutoff: 9200, resonance: 2.2, drive: 17, volume: 72 },
+    effects: { delay: 21, division: 0.5, phaser: 24, pump: false },
+    noise: { level: 22, textures: { tape: true } },
+    steps: {
+      kick: [0, 6, 8, 14, 16, 22, 24, 30], snare: [4, 12, 20, 28], clap: [12, 28],
+      closedHat: [1, 3, 7, 9, 11, 15, 17, 19, 23, 25, 27, 31], openHat: [7, 15, 23, 31],
+      bass: [0, 3, 6, 8, 11, 14, 16, 19, 22, 24, 27, 30],
+      stab: [2, 10, 18, 26], fx: [7, 31],
+    },
+  },
+  warehouse: {
+    name: "WAREHOUSE",
+    bpm: 134,
+    swing: 5,
+    stepCount: 64,
+    master: { cutoff: 7600, resonance: 3.1, drive: 35, volume: 74 },
+    effects: { delay: 12, division: 0.5, phaser: 9, pump: true },
+    noise: { level: 24, textures: { vinyl: true } },
+    steps: {
+      kick: [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60],
+      snare: [4, 12, 20, 28, 36, 44, 52, 60], clap: [4, 12, 28, 36, 52, 60],
+      closedHat: [2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50, 54, 58, 62],
+      openHat: [6, 14, 22, 30, 38, 46, 54, 62],
+      bass: [0, 3, 7, 8, 11, 15, 16, 19, 23, 24, 27, 31, 32, 35, 39, 40, 43, 47, 48, 51, 55, 56, 59, 63],
+      stab: [2, 10, 18, 26, 34, 42, 50, 58], fx: [15, 31, 47, 63],
+    },
+  },
 };
 
 const audioStatus = document.querySelector("#audio-status");
@@ -197,7 +274,7 @@ function createSoundPatches() {
 
 function makePattern(definitions) {
   return TRACKS.map((track) =>
-    Array.from({ length: STEP_COUNT }, (_, step) => definitions[track.id]?.includes(step) ?? false),
+    Array.from({ length: MAX_STEP_COUNT }, (_, step) => definitions[track.id]?.includes(step) ?? false),
   );
 }
 
@@ -206,10 +283,11 @@ function presetState(presetName = "discoteque") {
   return {
     schema: 1,
     preset: presetName,
+    stepCount: preset.stepCount ?? DEFAULT_STEP_COUNT,
     bpm: preset.bpm,
     swing: preset.swing,
     pattern: makePattern(preset.steps),
-    accents: TRACKS.map(() => Array(STEP_COUNT).fill(false)),
+    accents: TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false)),
     mutes: TRACKS.map(() => false),
     trackVoices: TRACKS.map((track) => track.voice),
     soundPatches: createSoundPatches(),
@@ -222,9 +300,15 @@ function presetState(presetName = "discoteque") {
 }
 
 function validMatrix(matrix) {
+  const length = Array.isArray(matrix) ? matrix[0]?.length : 0;
   return Array.isArray(matrix)
     && matrix.length === TRACKS.length
-    && matrix.every((row) => Array.isArray(row) && row.length === STEP_COUNT && row.every((cell) => typeof cell === "boolean"));
+    && STEP_LENGTHS.includes(length)
+    && matrix.every((row) => Array.isArray(row) && row.length === length && row.every((cell) => typeof cell === "boolean"));
+}
+
+function expandMatrix(matrix) {
+  return matrix.map((row) => Array.from({ length: MAX_STEP_COUNT }, (_, step) => row[step] ?? false));
 }
 
 function restoreState() {
@@ -232,7 +316,11 @@ function restoreState() {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (!stored) return presetState();
     const saved = JSON.parse(stored);
+    const patternLength = saved?.pattern?.[0]?.length;
+    const storedStepCount = STEP_LENGTHS.includes(saved?.stepCount) ? saved.stepCount : patternLength;
     if (!saved || saved.schema !== 1 || !validMatrix(saved.pattern) || !validMatrix(saved.accents)
+      || patternLength !== saved.accents?.[0]?.length
+      || !STEP_LENGTHS.includes(storedStepCount) || (patternLength !== MAX_STEP_COUNT && patternLength !== storedStepCount)
       || !Array.isArray(saved.mutes) || saved.mutes.length !== TRACKS.length
       || typeof saved.master !== "object" || typeof saved.effects !== "object" || typeof saved.noise !== "object") {
       throw new Error("El estado guardado no coincide con FLUXBOX v1.");
@@ -240,10 +328,11 @@ function restoreState() {
 
     const restored = presetState(PRESETS[saved.preset] ? saved.preset : "discoteque");
     restored.preset = PRESETS[saved.preset] ? saved.preset : "custom";
+    restored.stepCount = storedStepCount;
     restored.bpm = clamp(Number(saved.bpm) || restored.bpm, 60, 180);
     restored.swing = clamp(Number(saved.swing) || 0, 0, 60);
-    restored.pattern = saved.pattern;
-    restored.accents = saved.accents;
+    restored.pattern = expandMatrix(saved.pattern);
+    restored.accents = expandMatrix(saved.accents);
     restored.mutes = saved.mutes.map(Boolean);
     const savedVoices = Array.isArray(saved.trackVoices) ? saved.trackVoices : [];
     restored.trackVoices = TRACKS.map((track, index) =>
@@ -1131,16 +1220,17 @@ function scheduleLookahead() {
 
     if (loopActive) scheduleLoopStep(step, eventTime, runBus, audio);
     nextStepTime += stepDuration;
-    currentStep = (currentStep + 1) % STEP_COUNT;
+    currentStep = (currentStep + 1) % state.stepCount;
   }
   if (!animationFrame) animationFrame = window.requestAnimationFrame(updatePlayhead);
 }
 
 function scheduleLoopStep(step, when, output, engine) {
-  if (step % 4 === 0) synthesizeVoice(engine, "kick", { when, velocity: 0.78, output });
-  if ([0, 3, 6, 8, 11, 14].includes(step)) synthesizeVoice(engine, "bass", { when, velocity: 0.72, output });
-  if ([2, 6, 10, 14].includes(step)) synthesizeVoice(engine, "hatClosed", { when, velocity: 0.66, output });
-  if (step === 8) synthesizeVoice(engine, "chord", { when, velocity: 0.5, output });
+  const barStep = step % 16;
+  if (barStep % 4 === 0) synthesizeVoice(engine, "kick", { when, velocity: 0.78, output });
+  if ([0, 3, 6, 8, 11, 14].includes(barStep)) synthesizeVoice(engine, "bass", { when, velocity: 0.72, output });
+  if ([2, 6, 10, 14].includes(barStep)) synthesizeVoice(engine, "hatClosed", { when, velocity: 0.66, output });
+  if (barStep === 8) synthesizeVoice(engine, "chord", { when, velocity: 0.5, output });
 }
 
 function updatePlayhead() {
@@ -1156,8 +1246,8 @@ function updatePlayhead() {
 function renderPlayhead(step) {
   if (step === renderedPlayhead) return;
   for (let trackIndex = 0; trackIndex < TRACKS.length; trackIndex += 1) {
-    if (renderedPlayhead >= 0) stepButtons[trackIndex * STEP_COUNT + renderedPlayhead].classList.remove("playhead");
-    if (step >= 0) stepButtons[trackIndex * STEP_COUNT + step].classList.add("playhead");
+    if (renderedPlayhead >= 0) stepButtons[trackIndex * state.stepCount + renderedPlayhead].classList.remove("playhead");
+    if (step >= 0) stepButtons[trackIndex * state.stepCount + step].classList.add("playhead");
   }
   renderedPlayhead = step;
 }
@@ -1205,12 +1295,16 @@ function toggleLoopPad() {
 
 function buildSequencer() {
   const root = document.querySelector("#sequencer");
+  stepButtons.length = 0;
+  root.replaceChildren();
+  root.style.setProperty("--step-count", String(state.stepCount));
+  root.style.minWidth = `${262 + state.stepCount * 48}px`;
   const heading = document.createElement("div");
   heading.className = "step-header";
   heading.innerHTML = '<div class="step-header-label">PISTA / MUTE</div><div class="step-header-voice">SONIDO</div>';
   const numbers = document.createElement("div");
   numbers.className = "step-grid step-numbers";
-  for (let step = 0; step < STEP_COUNT; step += 1) {
+  for (let step = 0; step < state.stepCount; step += 1) {
     const number = document.createElement("span");
     number.className = `step-number${step % 4 === 0 ? " beat-start" : ""}`;
     number.textContent = String(step + 1).padStart(2, "0");
@@ -1268,7 +1362,7 @@ function buildSequencer() {
     grid.className = "step-grid";
     grid.setAttribute("role", "presentation");
 
-    for (let step = 0; step < STEP_COUNT; step += 1) {
+    for (let step = 0; step < state.stepCount; step += 1) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = `step-button ${track.color}`;
@@ -1315,6 +1409,41 @@ function updateStepButton(button, trackIndex, step) {
   button.classList.toggle("accent", state.accents[trackIndex][step]);
   button.setAttribute("aria-pressed", String(state.pattern[trackIndex][step]));
   button.setAttribute("aria-label", `${TRACKS[trackIndex].name}, paso ${step + 1}${state.pattern[trackIndex][step] ? ", activo" : ", inactivo"}${state.accents[trackIndex][step] ? ", acento" : ""}`);
+}
+
+function randomizePattern() {
+  const probabilities = {
+    kick: (step) => [0, 8].includes(step % 16) ? 0.94 : [4, 12].includes(step % 16) ? 0.82 : 0.035,
+    snare: (step) => [4, 12].includes(step % 16) ? 0.82 : 0.025,
+    clap: (step) => [4, 12].includes(step % 16) ? 0.38 : 0.012,
+    closedHat: (step) => step % 2 === 0 ? 0.78 : 0.34,
+    openHat: (step) => [6, 14].includes(step % 16) ? 0.55 : 0.025,
+    bass: (step) => [3, 7, 11, 15].includes(step % 16) ? 0.62 : [0, 4, 8, 12].includes(step % 16) ? 0.42 : 0.09,
+    stab: (step) => [2, 6, 10, 14].includes(step % 16) ? 0.36 : 0.025,
+    fx: (step) => step % 16 === 15 ? 0.4 : 0.012,
+  };
+  state.pattern = TRACKS.map((track) => Array.from({ length: MAX_STEP_COUNT }, (_, step) =>
+    step < state.stepCount && Math.random() < probabilities[track.id](step)));
+  state.accents = TRACKS.map((track, trackIndex) => Array.from({ length: MAX_STEP_COUNT }, (_, step) =>
+    state.pattern[trackIndex][step] && Math.random() < (track.id === "kick" && step % 4 === 0 ? 0.3 : 0.08)));
+  stepButtons.forEach((button) => updateStepButton(button, Number(button.dataset.track), Number(button.dataset.step)));
+  markCustom();
+  saveState();
+  setStatus(`PATRÓN ALEATORIO · ${state.stepCount} PASOS`);
+}
+
+function setStepCount(value) {
+  const stepCount = Number(value);
+  if (!STEP_LENGTHS.includes(stepCount) || stepCount === state.stepCount) return;
+  state.stepCount = stepCount;
+  currentStep %= stepCount;
+  visualEvents.length = 0;
+  renderedPlayhead = -1;
+  buildSequencer();
+  syncControls();
+  markCustom();
+  saveState();
+  setStatus(`SECUENCIADOR · ${stepCount} PASOS`);
 }
 
 function renderPadBank() {
@@ -1429,6 +1558,8 @@ function setSoundPatch(key, value) {
 
 function syncControls() {
   document.querySelector("#preset").value = state.preset;
+  document.querySelector("#step-count").value = String(state.stepCount);
+  document.querySelector("#step-count-value").textContent = String(state.stepCount);
   document.querySelector("#bpm").value = String(state.bpm);
   document.querySelector("#bpm-value").textContent = String(state.bpm);
   document.querySelector("#swing").value = String(state.swing);
@@ -1461,8 +1592,8 @@ function syncControls() {
   });
   TRACKS.forEach((_, trackIndex) => {
     document.querySelectorAll(".track-voice")[trackIndex].value = state.trackVoices[trackIndex];
-    for (let step = 0; step < STEP_COUNT; step += 1) {
-      updateStepButton(stepButtons[trackIndex * STEP_COUNT + step], trackIndex, step);
+    for (let step = 0; step < state.stepCount; step += 1) {
+      updateStepButton(stepButtons[trackIndex * state.stepCount + step], trackIndex, step);
     }
     const mute = document.querySelectorAll(".mute-button")[trackIndex];
     mute.classList.toggle("muted", state.mutes[trackIndex]);
@@ -1476,6 +1607,10 @@ function applyPreset(name) {
   const next = presetState(name);
   next.soundPatches = state.soundPatches;
   state = next;
+  currentStep %= state.stepCount;
+  visualEvents.length = 0;
+  renderedPlayhead = -1;
+  buildSequencer();
   syncControls();
   saveState();
   setStatus(`ESCENA CARGADA · ${PRESETS[name].name}`);
@@ -1574,6 +1709,8 @@ async function exportPatternWav() {
   const downloadLink = document.querySelector("#download-wav");
   const shareButton = document.querySelector("#share-wav");
   const OfflineAudioContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  const barCount = state.stepCount / 16;
+  const barLabel = `${barCount} ${barCount === 1 ? "COMPÁS" : "COMPASES"}`;
 
   if (!OfflineAudioContext) {
     status.textContent = "ESTE SAFARI NO ADMITE EXPORTACIÓN OFFLINE";
@@ -1582,7 +1719,7 @@ async function exportPatternWav() {
 
   button.disabled = true;
   button.textContent = "RENDERIZANDO…";
-  status.textContent = "SINTETIZANDO 1 COMPÁS + COLA DE EFECTOS";
+  status.textContent = `SINTETIZANDO ${barLabel} + COLA DE EFECTOS`;
   shareButton.hidden = true;
 
   try {
@@ -1592,14 +1729,14 @@ async function exportPatternWav() {
     const delayTail = state.effects.delay > 0
       ? Math.min(clamp(beatDuration * state.effects.division, 0.02, 2.4) * 4, 3.2)
       : 0.35;
-    const renderDuration = beatDuration * 4 + Math.max(0.35, delayTail) + 0.12;
+    const renderDuration = stepDuration * state.stepCount + Math.max(0.35, delayTail) + 0.12;
     const context = new OfflineAudioContext(2, Math.ceil(renderDuration * sampleRate), sampleRate);
     const engine = createAudioEngine(context);
     const output = context.createGain();
     output.connect(engine.inputBus);
     applyEngineState(engine, state);
 
-    for (let step = 0; step < STEP_COUNT; step += 1) {
+    for (let step = 0; step < state.stepCount; step += 1) {
       const when = 0.025 + step * stepDuration + (step % 2 ? stepDuration * state.swing / 100 : 0);
       TRACKS.forEach((track, trackIndex) => {
         if (state.mutes[trackIndex] || !state.pattern[trackIndex][step]) return;
@@ -1626,7 +1763,7 @@ async function exportPatternWav() {
     renderedWavFile = typeof File === "undefined" ? null : new File([blob], filename, { type: "audio/wav" });
     shareButton.hidden = !(renderedWavFile && navigator.share && navigator.canShare?.({ files: [renderedWavFile] }));
     button.textContent = "EXPORTAR OTRA VEZ";
-    status.textContent = "WAV LISTO · 1 COMPÁS + COLA FX";
+    status.textContent = `WAV LISTO · ${barLabel} + COLA FX`;
   } catch (error) {
     button.textContent = "EXPORTAR WAV";
     status.textContent = `ERROR AL EXPORTAR · ${error.message}`;
@@ -1677,9 +1814,11 @@ document.querySelectorAll(".pad-bank-button").forEach((button) => {
 });
 document.querySelector("#play-toggle").addEventListener("click", startTransport);
 document.querySelector("#stop").addEventListener("click", stopTransport);
+document.querySelector("#step-count").addEventListener("change", (event) => setStepCount(event.currentTarget.value));
+document.querySelector("#randomize-pattern").addEventListener("click", randomizePattern);
 document.querySelector("#clear-pattern").addEventListener("click", () => {
-  state.pattern = TRACKS.map(() => Array(STEP_COUNT).fill(false));
-  state.accents = TRACKS.map(() => Array(STEP_COUNT).fill(false));
+  state.pattern = TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false));
+  state.accents = TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false));
   stepButtons.forEach((button) => updateStepButton(button, Number(button.dataset.track), Number(button.dataset.step)));
   markCustom();
   saveState();

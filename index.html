@@ -11,8 +11,8 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <title>FLUXBOX FB-2084 — Groove system</title>
-    <link rel="stylesheet" href="./styles.css?v=10">
-    <script type="module" src="./app.js?v=10"></script>
+    <link rel="stylesheet" href="./styles.css?v=11">
+    <script type="module" src="./app.js?v=11"></script>
   </head>
   <body>
     <main class="machine" aria-label="FLUXBOX FB-2084 groovebox">
@@ -41,6 +41,11 @@
                 <option value="discoteque">DISCOTEQUE</option>
                 <option value="nebulosa">NEBULOSA</option>
                 <option value="cinta">CINTA</option>
+                <option value="overdrive">OVERDRIVE</option>
+                <option value="acidRun">ACID RUN</option>
+                <option value="dreamwave">DREAMWAVE</option>
+                <option value="brokenBeat">BROKEN BEAT</option>
+                <option value="warehouse">WAREHOUSE</option>
                 <option value="custom" disabled>USUARIO</option>
               </select>
             </label>
@@ -103,9 +108,17 @@
 
       <section class="sequencer-panel panel" aria-label="Secuenciador por pasos">
         <div class="section-heading">
-          <div><p class="eyebrow">01 — PATRÓN · 8 PISTAS / 16 PASOS</p><h2>Secuenciador</h2></div>
+          <div><p class="eyebrow">01 — PATRÓN · 8 PISTAS / <span id="step-count-value">16</span> PASOS</p><h2>Secuenciador</h2></div>
           <div class="sequence-tools">
+            <label class="step-length-control" for="step-count"><span>LONGITUD</span>
+              <select id="step-count" aria-label="Longitud del patrón">
+                <option value="16">16 PASOS</option>
+                <option value="32">32 PASOS</option>
+                <option value="64">64 PASOS</option>
+              </select>
+            </label>
             <div class="sequence-legend"><span><i class="legend-on"></i>ACTIVO</span><span><i class="legend-accent"></i>ACENTO</span></div>
+            <button class="randomize-button" id="randomize-pattern" type="button">ALEATORIO</button>
             <button class="accent-mode" id="accent-mode" type="button" aria-pressed="false">EDITAR ACENTOS</button>
             <button class="export-button" id="export-wav" type="button">EXPORTAR WAV</button>
             <a class="download-link" id="download-wav" hidden>GUARDAR WAV</a>
