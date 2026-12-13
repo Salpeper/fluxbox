@@ -394,6 +394,8 @@ input[type="range"] {
 .pad-bank-button.is-active[data-bank="synth"] i { background: var(--violet); box-shadow: 0 0 7px var(--violet); }
 .pad-bank-button.is-active[data-bank="modfx"] { border-color: #9a4c30; color: var(--coral); }
 .pad-bank-button.is-active[data-bank="modfx"] i { background: var(--coral); box-shadow: 0 0 7px var(--coral); }
+.pad-bank-button.is-active[data-bank="lowanalog"] { border-color: #8a640b; color: var(--amber); }
+.pad-bank-button.is-active[data-bank="lowanalog"] i { background: var(--amber); box-shadow: 0 0 7px var(--amber); }
 .pad-bank-button:active { transform: translateY(1px); filter: brightness(1.35); }
 .live-pad {
   position: relative;

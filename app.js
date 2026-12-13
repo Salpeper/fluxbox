@@ -65,6 +65,16 @@ const PAD_BANKS = {
     { voice: "vinylStop", name: "VINYL STOP", detail: "PITCH DIVE", color: "pad-snare" },
     { voice: "metalHit", name: "METAL HIT", detail: "INHARMONIC", color: "pad-hat" },
   ],
+  lowanalog: [
+    { voice: "deepLead", name: "DEEP LEAD", detail: "A2 · DUAL SAW", color: "pad-lead" },
+    { voice: "subPulse", name: "SUB PULSE", detail: "E2 · RESONANT", color: "pad-bass" },
+    { voice: "fmBass", name: "FM BASS", detail: "E2 · FM SNAP", color: "pad-bass" },
+    { voice: "softKeys", name: "SOFT KEYS", detail: "E3 · DECAY", color: "pad-chord" },
+    { voice: "lowArp", name: "LOW ARP", detail: "A2 · 5 NOTE", color: "pad-lead" },
+    { voice: "warmPad", name: "WARM PAD", detail: "C3 · SUSTAIN", color: "pad-chord" },
+    { voice: "analogSquare", name: "SQUARE LEAD", detail: "A2 · PULSE", color: "pad-fx" },
+    { voice: "deepChord", name: "DEEP MIN7", detail: "C3 · LOW STAB", color: "pad-chord" },
+  ],
 };
 
 const TRACK_EXTRA_VOICES = [
@@ -665,8 +675,8 @@ function synthesizeVoice(engine, name, { when, velocity = 1, output, effects = s
       break;
     case "lead":
       playFilteredStack(engine, {
-        frequencies: [440, 440.8], start, duration: 0.26, level: 0.29,
-        cutoffStart: 5200, cutoffEnd: 900, detune: 7, velocity, output: destination,
+        frequencies: [220, 220.8], start, duration: 0.26, level: 0.29,
+        cutoffStart: 3200, cutoffEnd: 650, detune: 7, velocity, output: destination,
       });
       break;
     case "chord":
@@ -751,6 +761,60 @@ function synthesizeVoice(engine, name, { when, velocity = 1, output, effects = s
         frequencies: [220, 330], start, duration: 0.36,
         level: 0.18, cutoffStart: 2600, cutoffEnd: 730, detune: 2,
         oscillatorType: "square", filterQ: 5.5, velocity, output: destination,
+      });
+      break;
+    case "deepLead":
+      playFilteredStack(engine, {
+        frequencies: [110, 110.6], start, duration: 0.44, level: 0.24,
+        cutoffStart: 1450, cutoffEnd: 320, detune: 8, filterQ: 3.2,
+        velocity, output: destination,
+      });
+      break;
+    case "subPulse":
+      playBass(engine, {
+        start, frequency: 82.41, duration: 0.5, level: 0.38,
+        cutoffStart: 1350, cutoffEnd: 95, resonance: 6,
+        output: destination, velocity,
+      });
+      break;
+    case "fmBass":
+      playFmPluck(engine, {
+        start, frequency: 82.41, duration: 0.48, level: 0.25,
+        output: destination, velocity,
+      });
+      break;
+    case "softKeys":
+      [[164.81, 0.18, 0.62], [329.63, 0.075, 0.42], [494.45, 0.035, 0.28]].forEach(([frequency, level, duration]) => {
+        tone(engine, { frequency, type: "sine", start, duration, level, attack: 0.003, velocity, output: destination });
+      });
+      break;
+    case "lowArp":
+      [110, 130.81, 146.83, 164.81, 220].forEach((frequency, index) => {
+        tone(engine, {
+          frequency, type: "triangle", start: start + index * 0.065, duration: 0.2,
+          level: 0.13, attack: 0.002, velocity, output: destination,
+        });
+      });
+      break;
+    case "warmPad":
+      playFilteredStack(engine, {
+        frequencies: [130.81, 155.56, 196, 233.08], start, duration: 1.2,
+        level: 0.11, cutoffStart: 1500, cutoffEnd: 620, detune: 2.2,
+        filterQ: 1.2, velocity, output: destination,
+      });
+      break;
+    case "analogSquare":
+      playFilteredStack(engine, {
+        frequencies: [110, 165], start, duration: 0.38, level: 0.18,
+        cutoffStart: 1550, cutoffEnd: 440, detune: 1.5,
+        oscillatorType: "square", filterQ: 4.5, velocity, output: destination,
+      });
+      break;
+    case "deepChord":
+      playFilteredStack(engine, {
+        frequencies: [130.81, 155.56, 196, 233.08], start, duration: 0.34,
+        level: 0.17, cutoffStart: 2200, cutoffEnd: 520, detune: 1.8,
+        filterQ: 2.6, velocity, output: destination,
       });
       break;
     case "impact":
