@@ -699,6 +699,19 @@ function syncTrackAudibilityUi() {
   });
 }
 
+function syncTrackVoiceUi(trackIndex) {
+  const row = document.querySelector(`.track-row[data-track="${trackIndex}"]`);
+  const name = trackSoundName(trackIndex);
+  const nameLabel = row.querySelector(".track-name");
+  nameLabel.textContent = name;
+  nameLabel.title = name;
+  row.querySelector(".track-voice").value = state.trackVoices[trackIndex];
+  row.querySelector(".track-voice").setAttribute("aria-label", `Sonido de pista ${name}`);
+  row.querySelectorAll(".track-note-select").forEach((select) => {
+    syncNoteSelect(select, trackIndex, Number(select.dataset.step));
+  });
+}
+
 function saveState() {
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
@@ -2046,16 +2059,10 @@ function buildSequencer() {
     voiceSelect.addEventListener("change", () => {
       pushSequenceUndo();
       state.trackVoices[trackIndex] = voiceSelect.value;
-      name.textContent = trackSoundName(trackIndex);
-      name.title = name.textContent;
-      mute.setAttribute("aria-label", `Silenciar pista ${name.textContent}`);
-      voiceSelect.setAttribute("aria-label", `Sonido de pista ${name.textContent}`);
+      syncTrackVoiceUi(trackIndex);
       for (let step = 0; step < state.stepCount; step += 1) {
         updateStepButton(stepButtons[trackIndex * state.stepCount + step], trackIndex, step);
       }
-      document.querySelectorAll(`.track-note-select[data-track="${trackIndex}"]`).forEach((select) => {
-        syncNoteSelect(select, trackIndex, Number(select.dataset.step));
-      });
       syncSelectedStepEditors();
       syncTrackMixer();
       syncTrackAudibilityUi();
@@ -2274,6 +2281,7 @@ function duplicatePattern() {
 }
 
 function randomizePattern() {
+  const randomizeTrackSounds = document.querySelector("#randomize-sounds").checked;
   const probabilities = {
     kick: (step) => [0, 8].includes(step % 16) ? 0.94 : [4, 12].includes(step % 16) ? 0.82 : 0.035,
     snare: (step) => [4, 12].includes(step % 16) ? 0.82 : 0.025,
@@ -2285,6 +2293,17 @@ function randomizePattern() {
     fx: (step) => step % 16 === 15 ? 0.4 : 0.012,
   };
   pushSequenceUndo();
+  if (randomizeTrackSounds) {
+    const voices = [...AVAILABLE_VOICES];
+    state.trackVoices = state.trackVoices.map((currentVoice) => {
+      const alternatives = voices.filter((voice) => voice !== currentVoice);
+      return alternatives[Math.floor(Math.random() * alternatives.length)];
+    });
+    TRACKS.forEach((_, trackIndex) => syncTrackVoiceUi(trackIndex));
+    syncTrackMixer();
+    syncTrackAudibilityUi();
+    updateTrackUtilityTargets();
+  }
   state.pattern = TRACKS.map((track) => Array.from({ length: MAX_STEP_COUNT }, (_, step) =>
     step < state.stepCount && Math.random() < probabilities[track.id](step)));
   state.accents = TRACKS.map((track, trackIndex) => Array.from({ length: MAX_STEP_COUNT }, (_, step) =>
@@ -2297,7 +2316,7 @@ function randomizePattern() {
   syncSelectedStepEditors();
   markCustom();
   saveState();
-  setStatus(`PATRÓN ALEATORIO · ${state.stepCount} PASOS`);
+  setStatus(`${randomizeTrackSounds ? "PATRÓN + SONIDOS ALEATORIOS" : "PATRÓN ALEATORIO"} · ${state.stepCount} PASOS`);
 }
 
 function setStepCount(value) {
