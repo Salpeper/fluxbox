@@ -1556,6 +1556,33 @@ function setSoundPatch(key, value) {
   saveState();
 }
 
+function randomizeSoundPatch() {
+  const pick = (values) => values[Math.floor(Math.random() * values.length)];
+  state.soundPatches[state.selectedVoice] = normalizeSoundPatch({
+    oscillator: pick(["original", "sine", "triangle", "sawtooth", "square"]),
+    octave: Math.floor(Math.random() * 5) - 2,
+    filterType: pick(["lowpass", "highpass", "bandpass"]),
+    cutoff: 80 * (200 ** Math.random()),
+    resonance: Math.round((0.3 + Math.random() * 8.7) * 10) / 10,
+    decay: Math.round(45 + Math.random() * 130),
+    drive: Math.round(Math.random() * 60),
+    volume: Math.round(60 + Math.random() * 65),
+  });
+  markCustom();
+  applyVoicePatch(state.selectedVoice);
+  syncPatchEditor();
+  saveState();
+}
+
+function previewSelectedSound() {
+  try {
+    playVoice(state.selectedVoice);
+  } catch (error) {
+    setStatus(`ERROR DE AUDIO · ${error.message}`, "error");
+    console.error("No se pudo previsualizar el patch:", error);
+  }
+}
+
 function syncControls() {
   document.querySelector("#preset").value = state.preset;
   document.querySelector("#step-count").value = String(state.stepCount);
@@ -1896,6 +1923,8 @@ document.querySelector("#edit-patch").addEventListener("click", () => {
   syncPatchEditor();
   patchEditor.showModal();
 });
+document.querySelector("#preview-patch").addEventListener("click", previewSelectedSound);
+document.querySelector("#randomize-patch").addEventListener("click", randomizeSoundPatch);
 document.querySelector("#close-patch").addEventListener("click", () => patchEditor.close());
 document.querySelector("#apply-patch").addEventListener("click", () => patchEditor.close());
 patchEditor.addEventListener("click", (event) => {

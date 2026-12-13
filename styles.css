@@ -487,7 +487,7 @@ input[type="range"] {
 .patch-edit-button i { width: 7px; height: 7px; grid-row: span 2; border-radius: 50%; background: var(--cyan); box-shadow: 0 0 7px #00e5ff90; }
 .patch-edit-button span { color: #a7b6b9; font: 700 7px "Consolas", monospace; letter-spacing: .08em; }
 .patch-edit-button strong { overflow: hidden; color: var(--cyan); font: 700 8px "Consolas", monospace; letter-spacing: .07em; text-overflow: ellipsis; white-space: nowrap; }
-.patch-edit-button:active, .patch-reset-button:active, .patch-apply-button:active, .patch-close:active { transform: translateY(1px); filter: brightness(1.3); }
+.patch-edit-button:active, .patch-preview-button:active, .patch-randomize-button:active, .patch-reset-button:active, .patch-apply-button:active, .patch-close:active { transform: translateY(1px); filter: brightness(1.3); }
 .patch-editor {
   width: min(660px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
@@ -521,8 +521,10 @@ input[type="range"] {
 .patch-control select { width: 100%; min-height: 44px; padding: 0 9px; border: 1px solid #3c494d; border-radius: 3px; color: var(--ink); background: linear-gradient(155deg, #293235, #171d1f); font: 700 9px "Consolas", monospace; }
 .patch-control input[type="range"] { width: 100%; height: 44px; margin: 0; accent-color: var(--cyan); }
 .patch-editor-hint { margin: 12px 0 2px; color: #718084; font: 700 7px/1.6 "Consolas", monospace; letter-spacing: .08em; }
-.patch-editor-footer { border-top: 1px solid #303a3e; }
-.patch-reset-button, .patch-apply-button { min-width: 112px; min-height: 44px; padding: 0 14px; border: 1px solid #465357; border-radius: 3px; color: #b0bdc0; background: linear-gradient(#293235, #171d1f); font: 700 8px "Consolas", monospace; letter-spacing: .08em; cursor: pointer; touch-action: manipulation; }
+.patch-editor-footer { flex-wrap: wrap; border-top: 1px solid #303a3e; }
+.patch-preview-button, .patch-randomize-button, .patch-reset-button, .patch-apply-button { min-width: 112px; min-height: 44px; flex: 1 1 112px; padding: 0 14px; border: 1px solid #465357; border-radius: 3px; color: #b0bdc0; background: linear-gradient(#293235, #171d1f); font: 700 8px "Consolas", monospace; letter-spacing: .08em; cursor: pointer; touch-action: manipulation; }
+.patch-preview-button { border-color: #17606a; color: var(--cyan); box-shadow: inset 0 0 10px #00e5ff15; }
+.patch-randomize-button { border-color: #65405b; color: #f489c1; box-shadow: inset 0 0 10px #ff2d7815; }
 .patch-apply-button { border-color: #007786; color: var(--cyan); box-shadow: inset 0 0 10px #00e5ff15; }
 .loop-toggle {
   display: flex;
