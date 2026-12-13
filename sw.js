@@ -1,4 +1,4 @@
-const CACHE_NAME = "fluxbox-fb2084-v3";
+const CACHE_NAME = "fluxbox-fb2084-v4";
 const APP_ASSETS = [
   "./",
   "./index.html",

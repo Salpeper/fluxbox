@@ -14,6 +14,39 @@ const TRACKS = [
   { id: "fx", name: "NOISE FX", voice: "sweep", color: "coral" },
 ];
 
+const PAD_BANKS = {
+  core: [
+    { voice: "kick", name: "KICK", detail: "909 · SUB", color: "pad-kick" },
+    { voice: "snare", name: "SNARE", detail: "NOISE · BODY", color: "pad-snare" },
+    { voice: "clap", name: "CLAP", detail: "ROOM SNAP", color: "pad-clap" },
+    { voice: "hatClosed", name: "CLOSED HAT", detail: "SHORT NOISE", color: "pad-hat" },
+    { voice: "bass", name: "BASS", detail: "FILTER PLUCK", color: "pad-bass" },
+    { voice: "chord", name: "MIN7 STAB", detail: "FILTERED", color: "pad-chord" },
+    { voice: "lead", name: "DETUNE", detail: "DUAL SAW", color: "pad-lead" },
+    { voice: "burst", name: "NOISE FX", detail: "WHITE BURST", color: "pad-fx" },
+  ],
+  percussion: [
+    { voice: "kickDeep", name: "DEEP KICK", detail: "SUB · THUMP", color: "pad-kick" },
+    { voice: "rim", name: "RIMSHOT", detail: "TONE · SNAP", color: "pad-snare" },
+    { voice: "tomLow", name: "LOW TOM", detail: "PITCH DROP", color: "pad-tom" },
+    { voice: "tomHigh", name: "HIGH TOM", detail: "PITCH DROP", color: "pad-tom" },
+    { voice: "cowbell", name: "COWBELL", detail: "DUAL SQUARE", color: "pad-chord" },
+    { voice: "ride", name: "RIDE", detail: "METAL · LONG", color: "pad-hat" },
+    { voice: "shaker", name: "SHAKER", detail: "HIGH NOISE", color: "pad-hat" },
+    { voice: "crash", name: "CRASH", detail: "NOISE SWELL", color: "pad-fx" },
+  ],
+  synthfx: [
+    { voice: "acidBass", name: "ACID BASS", detail: "RESONANT PLUCK", color: "pad-bass" },
+    { voice: "subDrop", name: "SUB DROP", detail: "SINE · FALL", color: "pad-bass" },
+    { voice: "major7", name: "MAJ7 STAB", detail: "WARM CHORD", color: "pad-chord" },
+    { voice: "minor9", name: "MIN9 STAB", detail: "DREAM CHORD", color: "pad-chord" },
+    { voice: "supersaw", name: "SUPER SAW", detail: "5 VOICES", color: "pad-lead" },
+    { voice: "laser", name: "LASER", detail: "PITCH ZAP", color: "pad-fx" },
+    { voice: "sweep", name: "RISER", detail: "FILTER SWEEP", color: "pad-fx" },
+    { voice: "bell", name: "METAL PING", detail: "INHARMONIC", color: "pad-hat" },
+  ],
+};
+
 const PRESETS = {
   discoteque: {
     name: "DISCOTEQUE",
@@ -59,16 +92,21 @@ const PRESETS = {
 const audioStatus = document.querySelector("#audio-status");
 const audioLight = document.querySelector("#audio-light");
 const meter = document.querySelector(".meter");
+const meterSegments = [...meter.children];
 const stepButtons = [];
 let audio = null;
 let meterFrame = 0;
 let meterTimer = 0;
+let meterLitCount = -1;
 let saveTimer = 0;
 let schedulerTimer = 0;
 let animationFrame = 0;
 let nextStepTime = 0;
 let currentStep = 0;
+let renderedPlayhead = -1;
 let playing = false;
+// El modo explícito evita gestos ambiguos y no retrasa la activación del paso.
+let accentMode = false;
 let loopActive = false;
 let runBus = null;
 const visualEvents = [];
@@ -96,6 +134,7 @@ function presetState(presetName = "discoteque") {
     master: { ...preset.master },
     effects: { ...preset.effects },
     noise: { level: preset.noise.level, textures: { ...preset.noise.textures } },
+    padBank: "core",
   };
 }
 
@@ -140,6 +179,7 @@ function restoreState() {
       level: clamp(Number(saved.noise.level) || 0, 0, 100),
       textures: Object.fromEntries(["vinyl", "tape", "rain", "space"].map((name) => [name, Boolean(textures[name])])),
     };
+    restored.padBank = Object.prototype.hasOwnProperty.call(PAD_BANKS, saved.padBank) ? saved.padBank : "core";
     return restored;
   } catch (error) {
     setStatus("ERROR AL RECUPERAR EL ESTADO LOCAL", "error");
@@ -200,11 +240,12 @@ function createCrackleBuffer(context) {
   return buffer;
 }
 
-function createAudioEngine() {
-  const AudioContext = window.AudioContext || window.webkitAudioContext;
-  if (!AudioContext) throw new Error("Este navegador no ofrece Web Audio API.");
-
-  const context = new AudioContext({ latencyHint: "interactive" });
+function createAudioEngine(context = null) {
+  if (!context) {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) throw new Error("Este navegador no ofrece Web Audio API.");
+    context = new AudioContext({ latencyHint: "interactive" });
+  }
   const liveBus = context.createGain();
   const inputBus = context.createGain();
   const pumpGain = context.createGain();
@@ -226,7 +267,7 @@ function createAudioEngine() {
 
   masterFilter.type = "lowpass";
   masterFilter.Q.value = 0.7;
-  shaper.oversample = "4x";
+  shaper.oversample = "2x";
   compressor.threshold.value = -12;
   compressor.knee.value = 12;
   compressor.ratio.value = 3;
@@ -276,20 +317,24 @@ function createAudioEngine() {
   };
 }
 
+let resumePending = false;
+
 function getEngine() {
   if (!audio) audio = createAudioEngine();
-  if (audio.context.state === "suspended") {
-    audio.context.resume().catch((error) => {
+  if (audio.context.state === "suspended" && !resumePending) {
+    resumePending = true;
+    audio.context.resume().then(() => {
+      resumePending = false;
+      if (audio?.context.state === "running") {
+        setStatus(`MOTOR ACTIVO · ${Math.round(audio.context.sampleRate / 1000)} kHz`);
+      }
+    }).catch((error) => {
+      resumePending = false;
       setStatus(`NO SE PUDO INICIAR EL AUDIO · ${error.message}`, "error");
       console.error("No se pudo reanudar AudioContext:", error);
     });
   }
-  if (audio.context.state !== "running") {
-    audio.context.addEventListener("statechange", () => {
-      if (audio?.context.state === "running") setStatus(`MOTOR ACTIVO · ${Math.round(audio.context.sampleRate / 1000)} kHz`);
-    }, { once: true });
-  }
-  applyEngineState();
+  applyEngineState(audio);
   return audio;
 }
 
@@ -357,7 +402,7 @@ function noiseVoice(engine, {
 
 function playFilteredStack(engine, {
   start, frequencies, duration, level, cutoffStart, cutoffEnd, detune = 0,
-  output = engine.liveBus, velocity = 1,
+  output = engine.liveBus, velocity = 1, oscillatorType = "sawtooth", filterQ = 2.2,
 }) {
   const { context } = engine;
   const filter = context.createBiquadFilter();
@@ -365,14 +410,14 @@ function playFilteredStack(engine, {
   filter.type = "lowpass";
   filter.frequency.setValueAtTime(cutoffStart, start);
   filter.frequency.exponentialRampToValueAtTime(cutoffEnd, start + duration);
-  filter.Q.value = 2.2;
+  filter.Q.value = filterQ;
   envelope(voiceGain.gain, start, level * velocity, 0.0001, 0.008, duration);
   filter.connect(voiceGain);
   voiceGain.connect(output);
 
   const oscillators = frequencies.map((frequency, index) => {
     const oscillator = context.createOscillator();
-    oscillator.type = "sawtooth";
+    oscillator.type = oscillatorType;
     oscillator.frequency.setValueAtTime(frequency, start);
     oscillator.detune.value = index % 2 === 0 ? -detune : detune;
     oscillator.connect(filter);
@@ -387,17 +432,49 @@ function playFilteredStack(engine, {
   };
 }
 
-function triggerPump(engine, start) {
-  if (!state.effects.pump) return;
+function playBass(engine, {
+  start, frequency = 55, duration = 0.34, level = 0.43, cutoffStart = 2400,
+  cutoffEnd = 180, resonance = 7, output = engine.liveBus, velocity = 1,
+}) {
+  const { context } = engine;
+  const filter = context.createBiquadFilter();
+  const voiceGain = context.createGain();
+  const saw = context.createOscillator();
+  const sub = context.createOscillator();
+  filter.type = "lowpass";
+  filter.frequency.setValueAtTime(cutoffStart, start);
+  filter.frequency.exponentialRampToValueAtTime(cutoffEnd, start + duration * 0.91);
+  filter.Q.value = resonance;
+  saw.type = "sawtooth";
+  saw.frequency.setValueAtTime(frequency * 2, start);
+  sub.type = "sine";
+  sub.frequency.setValueAtTime(frequency, start);
+  envelope(voiceGain.gain, start, level * velocity, 0.0001, 0.004, duration);
+  saw.connect(filter);
+  sub.connect(filter);
+  filter.connect(voiceGain);
+  voiceGain.connect(output);
+  saw.start(start);
+  sub.start(start);
+  saw.stop(start + duration + 0.05);
+  sub.stop(start + duration + 0.05);
+  saw.onended = () => {
+    saw.disconnect();
+    sub.disconnect();
+    filter.disconnect();
+    voiceGain.disconnect();
+  };
+}
+
+function triggerPump(engine, start, effects) {
+  if (!effects.pump) return;
   const param = engine.pumpGain.gain;
   param.cancelScheduledValues(start);
   param.setValueAtTime(0.42, start);
   param.setTargetAtTime(1, start + 0.045, 0.11);
 }
 
-function playVoice(name, { when, velocity = 1, output } = {}) {
-  if (!audio || audio.context.state === "suspended") getEngine();
-  const engine = audio;
+function synthesizeVoice(engine, name, { when, velocity = 1, output, effects = state.effects } = {}) {
   const start = when ?? engine.context.currentTime + 0.008;
   const destination = output || engine.liveBus;
 
@@ -405,11 +482,26 @@ function playVoice(name, { when, velocity = 1, output } = {}) {
     case "kick":
       tone(engine, { frequency: 150, endFrequency: 45, start, duration: 0.19, level: 0.92, velocity, output: destination });
       tone(engine, { frequency: 1200, endFrequency: 180, type: "triangle", start, duration: 0.012, level: 0.13, attack: 0.001, velocity, output: destination });
-      triggerPump(engine, start);
+      triggerPump(engine, start, effects);
+      break;
+    case "kickDeep":
+      tone(engine, { frequency: 96, endFrequency: 36, start, duration: 0.42, level: 0.95, velocity, output: destination });
+      tone(engine, { frequency: 940, endFrequency: 100, type: "triangle", start, duration: 0.018, level: 0.16, attack: 0.001, velocity, output: destination });
+      triggerPump(engine, start, effects);
       break;
     case "snare":
       noiseVoice(engine, { start, duration: 0.17, level: 0.43, bands: 2, lowpass: 1800, attack: 0.003, velocity, output: destination });
       tone(engine, { frequency: 185, endFrequency: 125, type: "triangle", start, duration: 0.11, level: 0.22, velocity, output: destination });
+      break;
+    case "rim":
+      noiseVoice(engine, { start, duration: 0.055, level: 0.3, bands: 2, lowpass: 1900, attack: 0.001, velocity, output: destination });
+      tone(engine, { frequency: 620, endFrequency: 360, type: "triangle", start, duration: 0.075, level: 0.31, attack: 0.001, velocity, output: destination });
+      break;
+    case "tomLow":
+      tone(engine, { frequency: 155, endFrequency: 68, start, duration: 0.26, level: 0.54, velocity, output: destination });
+      break;
+    case "tomHigh":
+      tone(engine, { frequency: 265, endFrequency: 118, start, duration: 0.19, level: 0.47, velocity, output: destination });
       break;
     case "clap":
       [0, 0.018, 0.038, 0.06].forEach((offset, index) => {
@@ -426,37 +518,39 @@ function playVoice(name, { when, velocity = 1, output } = {}) {
     case "hatOpen":
       noiseVoice(engine, { start, duration: 0.42, level: 0.16, highpass: 5700, attack: 0.002, velocity, output: destination });
       break;
-    case "bass": {
-      const { context } = engine;
-      const filter = context.createBiquadFilter();
-      const voiceGain = context.createGain();
-      const saw = context.createOscillator();
-      const sub = context.createOscillator();
-      filter.type = "lowpass";
-      filter.frequency.setValueAtTime(2400, start);
-      filter.frequency.exponentialRampToValueAtTime(180, start + 0.31);
-      filter.Q.value = 7;
-      saw.type = "sawtooth";
-      saw.frequency.setValueAtTime(110, start);
-      sub.type = "sine";
-      sub.frequency.setValueAtTime(55, start);
-      envelope(voiceGain.gain, start, 0.43 * velocity, 0.0001, 0.004, 0.34);
-      saw.connect(filter);
-      sub.connect(filter);
-      filter.connect(voiceGain);
-      voiceGain.connect(destination);
-      saw.start(start);
-      sub.start(start);
-      saw.stop(start + 0.39);
-      sub.stop(start + 0.39);
-      saw.onended = () => {
-        saw.disconnect();
-        sub.disconnect();
-        filter.disconnect();
-        voiceGain.disconnect();
-      };
+    case "shaker":
+      noiseVoice(engine, { start, duration: 0.2, level: 0.25, highpass: 7200, attack: 0.001, velocity, output: destination });
       break;
-    }
+    case "crash":
+      noiseVoice(engine, { start, duration: 0.95, level: 0.27, highpass: 3200, attack: 0.018, velocity, output: destination });
+      break;
+    case "ride":
+      playFilteredStack(engine, {
+        frequencies: [2950, 3610, 4320, 5280, 6110], start, duration: 0.66,
+        level: 0.075, cutoffStart: 10500, cutoffEnd: 5400, detune: 13,
+        oscillatorType: "sine", filterQ: 0.6, velocity, output: destination,
+      });
+      noiseVoice(engine, { start, duration: 0.34, level: 0.045, highpass: 7600, velocity, output: destination });
+      break;
+    case "cowbell":
+      playFilteredStack(engine, {
+        frequencies: [540, 800], start, duration: 0.19, level: 0.17,
+        cutoffStart: 2400, cutoffEnd: 950, detune: 1, oscillatorType: "square",
+        filterQ: 0.9, velocity, output: destination,
+      });
+      break;
+    case "bass":
+      playBass(engine, { start, frequency: 55, duration: 0.34, output: destination, velocity });
+      break;
+    case "acidBass":
+      playBass(engine, {
+        start, frequency: 65.41, duration: 0.43, level: 0.44, cutoffStart: 3600,
+        cutoffEnd: 140, resonance: 9, output: destination, velocity,
+      });
+      break;
+    case "subDrop":
+      tone(engine, { frequency: 130, endFrequency: 32, start, duration: 0.72, level: 0.54, velocity, output: destination });
+      break;
     case "lead":
       playFilteredStack(engine, {
         frequencies: [440, 440.8], start, duration: 0.26, level: 0.29,
@@ -467,6 +561,33 @@ function playVoice(name, { when, velocity = 1, output } = {}) {
       playFilteredStack(engine, {
         frequencies: [220, 261.63, 329.63, 392], start, duration: 0.29,
         level: 0.2, cutoffStart: 3600, cutoffEnd: 500, detune: 3, velocity, output: destination,
+      });
+      break;
+    case "major7":
+      playFilteredStack(engine, {
+        frequencies: [220, 277.18, 329.63, 415.3], start, duration: 0.38,
+        level: 0.18, cutoffStart: 4200, cutoffEnd: 620, detune: 2, velocity, output: destination,
+      });
+      break;
+    case "minor9":
+      playFilteredStack(engine, {
+        frequencies: [220, 261.63, 329.63, 392, 493.88], start, duration: 0.52,
+        level: 0.15, cutoffStart: 5100, cutoffEnd: 720, detune: 2.5, velocity, output: destination,
+      });
+      break;
+    case "supersaw":
+      playFilteredStack(engine, {
+        frequencies: [220, 220, 220, 220, 220], start, duration: 0.4,
+        level: 0.2, cutoffStart: 4800, cutoffEnd: 900, detune: 17, velocity, output: destination,
+      });
+      break;
+    case "laser":
+      tone(engine, { frequency: 920, endFrequency: 82, type: "sine", start, duration: 0.34, level: 0.42, velocity, output: destination });
+      tone(engine, { frequency: 1840, endFrequency: 164, type: "triangle", start, duration: 0.22, level: 0.12, velocity, output: destination });
+      break;
+    case "bell":
+      [ [1318, 0.17, 0.55], [1969, 0.1, 0.38], [2857, 0.055, 0.25] ].forEach(([frequency, level, duration]) => {
+        tone(engine, { frequency, type: "sine", start, duration, level, attack: 0.001, velocity, output: destination });
       });
       break;
     case "sweep": {
@@ -498,7 +619,13 @@ function playVoice(name, { when, velocity = 1, output } = {}) {
     default:
       throw new Error(`Voz de síntesis desconocida: ${name}`);
   }
-  if (when === undefined) {
+}
+
+function playVoice(name, options = {}) {
+  if (!audio || audio.context.state === "suspended") getEngine();
+  const engine = audio;
+  synthesizeVoice(engine, name, options);
+  if (options.when === undefined) {
     setStatus(`MOTOR ACTIVO · ${Math.round(engine.context.sampleRate / 1000)} kHz`);
     animateMeter();
   }
@@ -553,31 +680,31 @@ function createNoiseTexture(engine, name) {
   return { mix, sources };
 }
 
-function updateNoiseLayers() {
-  if (!audio) return;
-  const active = Object.values(state.noise.textures).filter(Boolean).length;
-  const crossfadeLevel = active ? (state.noise.level / 100) * (0.48 / Math.sqrt(active)) : 0;
-  for (const [name, enabled] of Object.entries(state.noise.textures)) {
-    if (enabled && !audio.noises.has(name)) audio.noises.set(name, createNoiseTexture(audio, name));
-    const layer = audio.noises.get(name);
-    if (layer) layer.mix.gain.setTargetAtTime(enabled ? crossfadeLevel : 0, audio.context.currentTime, 0.035);
+function updateNoiseLayers(engine = audio, sourceState = state) {
+  if (!engine) return;
+  const active = Object.values(sourceState.noise.textures).filter(Boolean).length;
+  const crossfadeLevel = active ? (sourceState.noise.level / 100) * (0.48 / Math.sqrt(active)) : 0;
+  for (const [name, enabled] of Object.entries(sourceState.noise.textures)) {
+    if (enabled && !engine.noises.has(name)) engine.noises.set(name, createNoiseTexture(engine, name));
+    const layer = engine.noises.get(name);
+    if (layer) layer.mix.gain.setTargetAtTime(enabled ? crossfadeLevel : 0, engine.context.currentTime, 0.035);
   }
 }
 
-function applyEngineState() {
-  if (!audio) return;
-  const now = audio.context.currentTime;
-  audio.masterGain.gain.setTargetAtTime(state.master.volume / 100, now, 0.015);
-  audio.masterFilter.frequency.setTargetAtTime(state.master.cutoff, now, 0.015);
-  audio.masterFilter.Q.setTargetAtTime(state.master.resonance, now, 0.015);
-  audio.shaper.curve = state.master.drive === 0 ? null : makeDriveCurve(state.master.drive / 100);
-  audio.delay.delayTime.setTargetAtTime(clamp((60 / state.bpm) * state.effects.division, 0.02, 2.4), now, 0.02);
-  audio.delayFeedback.gain.setTargetAtTime(0.24, now, 0.02);
-  audio.delaySend.gain.setTargetAtTime(state.effects.delay / 100, now, 0.02);
-  audio.delayWet.gain.setTargetAtTime(state.effects.delay / 100, now, 0.02);
-  audio.phaserSend.gain.setTargetAtTime(state.effects.phaser / 100 * 0.72, now, 0.02);
-  audio.phaserWet.gain.setTargetAtTime(state.effects.phaser / 100 * 0.5, now, 0.02);
-  updateNoiseLayers();
+function applyEngineState(engine = audio, sourceState = state) {
+  if (!engine) return;
+  const now = engine.context.currentTime;
+  engine.masterGain.gain.setTargetAtTime(sourceState.master.volume / 100, now, 0.015);
+  engine.masterFilter.frequency.setTargetAtTime(sourceState.master.cutoff, now, 0.015);
+  engine.masterFilter.Q.setTargetAtTime(sourceState.master.resonance, now, 0.015);
+  engine.shaper.curve = sourceState.master.drive === 0 ? null : makeDriveCurve(sourceState.master.drive / 100);
+  engine.delay.delayTime.setTargetAtTime(clamp((60 / sourceState.bpm) * sourceState.effects.division, 0.02, 2.4), now, 0.02);
+  engine.delayFeedback.gain.setTargetAtTime(0.24, now, 0.02);
+  engine.delaySend.gain.setTargetAtTime(sourceState.effects.delay / 100, now, 0.02);
+  engine.delayWet.gain.setTargetAtTime(sourceState.effects.delay / 100, now, 0.02);
+  engine.phaserSend.gain.setTargetAtTime(sourceState.effects.phaser / 100 * 0.72, now, 0.02);
+  engine.phaserWet.gain.setTargetAtTime(sourceState.effects.phaser / 100 * 0.5, now, 0.02);
+  updateNoiseLayers(engine, sourceState);
 }
 
 function ensureScheduler() {
@@ -604,23 +731,23 @@ function scheduleLookahead() {
       TRACKS.forEach((track, trackIndex) => {
         if (state.mutes[trackIndex] || !state.pattern[trackIndex][step]) return;
         const velocity = state.accents[trackIndex][step] ? 1.28 : 1;
-        playVoice(track.voice, { when: eventTime, velocity, output: runBus });
+        synthesizeVoice(audio, track.voice, { when: eventTime, velocity, output: runBus });
       });
       visualEvents.push({ time: eventTime, step });
     }
 
-    if (loopActive) scheduleLoopStep(step, eventTime);
+    if (loopActive) scheduleLoopStep(step, eventTime, runBus, audio);
     nextStepTime += stepDuration;
     currentStep = (currentStep + 1) % STEP_COUNT;
   }
   if (!animationFrame) animationFrame = window.requestAnimationFrame(updatePlayhead);
 }
 
-function scheduleLoopStep(step, when) {
-  if (step % 4 === 0) playVoice("kick", { when, velocity: 0.78, output: runBus });
-  if ([0, 3, 6, 8, 11, 14].includes(step)) playVoice("bass", { when, velocity: 0.72, output: runBus });
-  if ([2, 6, 10, 14].includes(step)) playVoice("hatClosed", { when, velocity: 0.66, output: runBus });
-  if (step === 8) playVoice("chord", { when, velocity: 0.5, output: runBus });
+function scheduleLoopStep(step, when, output, engine) {
+  if (step % 4 === 0) synthesizeVoice(engine, "kick", { when, velocity: 0.78, output });
+  if ([0, 3, 6, 8, 11, 14].includes(step)) synthesizeVoice(engine, "bass", { when, velocity: 0.72, output });
+  if ([2, 6, 10, 14].includes(step)) synthesizeVoice(engine, "hatClosed", { when, velocity: 0.66, output });
+  if (step === 8) synthesizeVoice(engine, "chord", { when, velocity: 0.5, output });
 }
 
 function updatePlayhead() {
@@ -634,7 +761,12 @@ function updatePlayhead() {
 }
 
 function renderPlayhead(step) {
-  stepButtons.forEach((button) => button.classList.toggle("playhead", Number(button.dataset.step) === step));
+  if (step === renderedPlayhead) return;
+  for (let trackIndex = 0; trackIndex < TRACKS.length; trackIndex += 1) {
+    if (renderedPlayhead >= 0) stepButtons[trackIndex * STEP_COUNT + renderedPlayhead].classList.remove("playhead");
+    if (step >= 0) stepButtons[trackIndex * STEP_COUNT + step].classList.add("playhead");
+  }
+  renderedPlayhead = step;
 }
 
 function startTransport() {
@@ -731,26 +863,11 @@ function buildSequencer() {
       button.setAttribute("role", "gridcell");
       button.setAttribute("aria-label", `${track.name}, paso ${step + 1}`);
       button.addEventListener("pointerdown", (event) => {
-        event.preventDefault();
-        button.setPointerCapture(event.pointerId);
-        let held = false;
-        const timer = window.setTimeout(() => {
-          held = true;
-          state.accents[trackIndex][step] = !state.accents[trackIndex][step];
-          updateStepButton(button, trackIndex, step);
-          markCustom();
-          saveState();
-        }, 430);
+        button.setPointerCapture?.(event.pointerId);
         const release = (releaseEvent) => {
-          window.clearTimeout(timer);
           button.removeEventListener("pointerup", release);
           button.removeEventListener("pointercancel", release);
-          if (!held && releaseEvent.type === "pointerup") {
-            state.pattern[trackIndex][step] = !state.pattern[trackIndex][step];
-            updateStepButton(button, trackIndex, step);
-            markCustom();
-            saveState();
-          }
+          if (releaseEvent.type === "pointerup") toggleStep(trackIndex, step, button);
         };
         button.addEventListener("pointerup", release);
         button.addEventListener("pointercancel", release);
@@ -758,10 +875,7 @@ function buildSequencer() {
       button.addEventListener("keydown", (event) => {
         if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
           event.preventDefault();
-          state.pattern[trackIndex][step] = !state.pattern[trackIndex][step];
-          updateStepButton(button, trackIndex, step);
-          markCustom();
-          saveState();
+          toggleStep(trackIndex, step, button);
         }
       });
       stepButtons.push(button);
@@ -773,11 +887,34 @@ function buildSequencer() {
   });
 }
 
+function toggleStep(trackIndex, step, button) {
+  const target = accentMode ? state.accents : state.pattern;
+  target[trackIndex][step] = !target[trackIndex][step];
+  updateStepButton(button, trackIndex, step);
+  markCustom();
+  saveState();
+}
+
 function updateStepButton(button, trackIndex, step) {
   button.classList.toggle("active", state.pattern[trackIndex][step]);
   button.classList.toggle("accent", state.accents[trackIndex][step]);
   button.setAttribute("aria-pressed", String(state.pattern[trackIndex][step]));
   button.setAttribute("aria-label", `${TRACKS[trackIndex].name}, paso ${step + 1}${state.pattern[trackIndex][step] ? ", activo" : ", inactivo"}${state.accents[trackIndex][step] ? ", acento" : ""}`);
+}
+
+function renderPadBank() {
+  const bank = PAD_BANKS[state.padBank] ? state.padBank : "core";
+  state.padBank = bank;
+  document.querySelector("#pad-bank").value = bank;
+  document.querySelectorAll(".live-pad").forEach((button, index) => {
+    const pad = PAD_BANKS[bank][index];
+    button.dataset.sound = pad.voice;
+    button.className = `live-pad ${pad.color}`;
+    button.setAttribute("aria-label", `Pad ${index + 1}: ${pad.name}`);
+    button.querySelector(".pad-index").textContent = String(index + 1).padStart(2, "0");
+    button.querySelector("strong").textContent = pad.name;
+    button.querySelector("small").textContent = pad.detail;
+  });
 }
 
 function syncControls() {
@@ -805,6 +942,7 @@ function syncControls() {
   document.querySelector("#pump-toggle").setAttribute("aria-pressed", String(state.effects.pump));
   document.querySelector("#noise-level").value = String(state.noise.level);
   document.querySelector("#noise-value").textContent = `${state.noise.level}%`;
+  renderPadBank();
   document.querySelectorAll(".texture-button").forEach((button) => {
     const enabled = Boolean(state.noise.textures[button.dataset.texture]);
     button.setAttribute("aria-pressed", String(enabled));
@@ -846,7 +984,14 @@ function setEffectValue(key, value) {
 
 function animateMeter() {
   if (!audio || meterFrame) return;
+  window.clearTimeout(meterTimer);
+  meterTimer = 0;
   const levels = new Uint8Array(audio.analyser.frequencyBinCount);
+  const setMeterLevel = (litCount) => {
+    if (litCount === meterLitCount) return;
+    meterSegments.forEach((segment, index) => segment.classList.toggle("lit", index < litCount));
+    meterLitCount = litCount;
+  };
   const draw = () => {
     if (!audio) {
       meter.classList.remove("active");
@@ -857,16 +1002,125 @@ function animateMeter() {
     let peak = 0;
     for (const value of levels) peak = Math.max(peak, Math.abs(value - 128));
     const litCount = Math.min(12, Math.round(peak / 10));
-    [...meter.children].forEach((segment, index) => segment.classList.toggle("lit", index < litCount));
+    setMeterLevel(litCount);
     if (peak > 1 || playing || loopActive) meterFrame = window.requestAnimationFrame(draw);
     else {
       meterFrame = 0;
       meterTimer = window.setTimeout(() => {
-        [...meter.children].forEach((segment) => segment.classList.remove("lit"));
+        setMeterLevel(0);
+        meterTimer = 0;
       }, 180);
     }
   };
   meterFrame = window.requestAnimationFrame(draw);
+}
+
+function encodeWav(audioBuffer) {
+  const channelCount = audioBuffer.numberOfChannels;
+  const frameCount = audioBuffer.length;
+  const bytesPerSample = 2;
+  const dataLength = frameCount * channelCount * bytesPerSample;
+  const buffer = new ArrayBuffer(44 + dataLength);
+  const view = new DataView(buffer);
+  const writeText = (offset, value) => {
+    for (let index = 0; index < value.length; index += 1) view.setUint8(offset + index, value.charCodeAt(index));
+  };
+
+  writeText(0, "RIFF");
+  view.setUint32(4, 36 + dataLength, true);
+  writeText(8, "WAVE");
+  writeText(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channelCount, true);
+  view.setUint32(24, audioBuffer.sampleRate, true);
+  view.setUint32(28, audioBuffer.sampleRate * channelCount * bytesPerSample, true);
+  view.setUint16(32, channelCount * bytesPerSample, true);
+  view.setUint16(34, bytesPerSample * 8, true);
+  writeText(36, "data");
+  view.setUint32(40, dataLength, true);
+
+  const channels = Array.from({ length: channelCount }, (_, index) => audioBuffer.getChannelData(index));
+  let offset = 44;
+  for (let frame = 0; frame < frameCount; frame += 1) {
+    for (let channel = 0; channel < channelCount; channel += 1) {
+      const sample = clamp(channels[channel][frame], -1, 1);
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += bytesPerSample;
+    }
+  }
+  return new Blob([buffer], { type: "audio/wav" });
+}
+
+let renderedWavFile = null;
+let renderedWavUrl = null;
+
+async function exportPatternWav() {
+  const button = document.querySelector("#export-wav");
+  const status = document.querySelector("#export-status");
+  const downloadLink = document.querySelector("#download-wav");
+  const shareButton = document.querySelector("#share-wav");
+  const OfflineAudioContext = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+
+  if (!OfflineAudioContext) {
+    status.textContent = "ESTE SAFARI NO ADMITE EXPORTACIÓN OFFLINE";
+    return;
+  }
+
+  button.disabled = true;
+  button.textContent = "RENDERIZANDO…";
+  status.textContent = "SINTETIZANDO 1 COMPÁS + COLA DE EFECTOS";
+  shareButton.hidden = true;
+
+  try {
+    const sampleRate = audio?.context.sampleRate || 44100;
+    const beatDuration = 60 / state.bpm;
+    const stepDuration = beatDuration / 4;
+    const delayTail = state.effects.delay > 0
+      ? Math.min(clamp(beatDuration * state.effects.division, 0.02, 2.4) * 4, 3.2)
+      : 0.35;
+    const renderDuration = beatDuration * 4 + Math.max(0.35, delayTail) + 0.12;
+    const context = new OfflineAudioContext(2, Math.ceil(renderDuration * sampleRate), sampleRate);
+    const engine = createAudioEngine(context);
+    const output = context.createGain();
+    output.connect(engine.inputBus);
+    applyEngineState(engine, state);
+
+    for (let step = 0; step < STEP_COUNT; step += 1) {
+      const when = 0.025 + step * stepDuration + (step % 2 ? stepDuration * state.swing / 100 : 0);
+      TRACKS.forEach((track, trackIndex) => {
+        if (state.mutes[trackIndex] || !state.pattern[trackIndex][step]) return;
+        synthesizeVoice(engine, track.voice, {
+          when,
+          velocity: state.accents[trackIndex][step] ? 1.28 : 1,
+          output,
+          effects: state.effects,
+        });
+      });
+      if (loopActive) scheduleLoopStep(step, when, output, engine);
+    }
+
+    const rendered = await context.startRendering();
+    const blob = encodeWav(rendered);
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const filename = `fluxbox-${timestamp}.wav`;
+    if (renderedWavUrl) URL.revokeObjectURL(renderedWavUrl);
+    renderedWavUrl = URL.createObjectURL(blob);
+    downloadLink.href = renderedWavUrl;
+    downloadLink.download = filename;
+    downloadLink.hidden = false;
+    renderedWavFile = typeof File === "undefined" ? null : new File([blob], filename, { type: "audio/wav" });
+    shareButton.hidden = !(renderedWavFile && navigator.share && navigator.canShare?.({ files: [renderedWavFile] }));
+    button.textContent = "EXPORTAR OTRA VEZ";
+    status.textContent = "WAV LISTO · 1 COMPÁS + COLA FX";
+  } catch (error) {
+    button.textContent = "EXPORTAR WAV";
+    status.textContent = `ERROR AL EXPORTAR · ${error.message}`;
+    setStatus("ERROR AL GENERAR EL WAV", "error");
+    console.error("No se pudo exportar el patrón:", error);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 function bindRange(id, callback) {
@@ -876,6 +1130,30 @@ function bindRange(id, callback) {
 buildSequencer();
 syncControls();
 document.querySelector("#preset").addEventListener("change", (event) => applyPreset(event.currentTarget.value));
+document.querySelector("#accent-mode").addEventListener("click", (event) => {
+  accentMode = !accentMode;
+  event.currentTarget.setAttribute("aria-pressed", String(accentMode));
+  event.currentTarget.classList.toggle("is-active", accentMode);
+  event.currentTarget.textContent = accentMode ? "MODO ACENTO · ON" : "EDITAR ACENTOS";
+});
+document.querySelector("#export-wav").addEventListener("click", exportPatternWav);
+document.querySelector("#share-wav").addEventListener("click", async () => {
+  if (!renderedWavFile || !navigator.share) return;
+  try {
+    await navigator.share({ files: [renderedWavFile], title: "FLUXBOX · patrón WAV" });
+  } catch (error) {
+    if (error.name !== "AbortError") {
+      document.querySelector("#export-status").textContent = `ERROR AL COMPARTIR · ${error.message}`;
+      console.error("No se pudo compartir el WAV:", error);
+    }
+  }
+});
+document.querySelector("#pad-bank").addEventListener("change", (event) => {
+  state.padBank = event.currentTarget.value;
+  renderPadBank();
+  markCustom();
+  saveState();
+});
 document.querySelector("#play-toggle").addEventListener("click", startTransport);
 document.querySelector("#stop").addEventListener("click", stopTransport);
 document.querySelector("#clear-pattern").addEventListener("click", () => {
@@ -953,7 +1231,7 @@ document.querySelectorAll(".texture-button").forEach((button) => {
   });
 });
 
-document.querySelectorAll(".live-pad[data-sound]").forEach((button) => {
+document.querySelectorAll(".live-pad").forEach((button) => {
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     button.classList.add("firing");

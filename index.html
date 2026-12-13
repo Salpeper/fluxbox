@@ -104,8 +104,15 @@
       <section class="sequencer-panel panel" aria-label="Secuenciador por pasos">
         <div class="section-heading">
           <div><p class="eyebrow">01 — PATRÓN · 8 PISTAS / 16 PASOS</p><h2>Secuenciador</h2></div>
-          <div class="sequence-legend"><span><i class="legend-on"></i>ACTIVO</span><span><i class="legend-accent"></i>ACENTO · PULSACIÓN LARGA</span></div>
+          <div class="sequence-tools">
+            <div class="sequence-legend"><span><i class="legend-on"></i>ACTIVO</span><span><i class="legend-accent"></i>ACENTO</span></div>
+            <button class="accent-mode" id="accent-mode" type="button" aria-pressed="false">EDITAR ACENTOS</button>
+            <button class="export-button" id="export-wav" type="button">EXPORTAR WAV</button>
+            <a class="download-link" id="download-wav" hidden>GUARDAR WAV</a>
+            <button class="share-button" id="share-wav" type="button" hidden>COMPARTIR</button>
+          </div>
         </div>
+        <p class="export-status" id="export-status" role="status" aria-live="polite"></p>
         <div class="sequencer-scroll">
           <div class="sequencer" id="sequencer" role="grid" aria-label="Pasos del patrón"></div>
         </div>
@@ -117,6 +124,14 @@
             <div><p class="eyebrow">02 — INTERPRETACIÓN EN VIVO</p><h2>Pads</h2></div>
             <div class="pad-panel-tools">
               <span class="section-note">MULTI-TOUCH / DISPARO DIRECTO</span>
+              <label class="pad-bank-select" for="pad-bank">
+                <span>BANCO</span>
+                <select id="pad-bank" aria-label="Banco de sonidos de pads">
+                  <option value="core">CORE</option>
+                  <option value="percussion">PERC</option>
+                  <option value="synthfx">SYNTH / FX</option>
+                </select>
+              </label>
               <button class="loop-toggle" id="loop-pad" type="button" aria-label="Alternar loop ácido de un compás" aria-pressed="false">
                 <i aria-hidden="true"></i><span>ACID LOOP</span><small id="loop-state">1 BAR · OFF</small>
               </button>

@@ -241,12 +241,37 @@ input[type="range"] {
 .section-heading { align-items: end; gap: 12px; margin-bottom: 10px; }
 .section-heading h2 { font-size: 18px; }
 .section-note { margin: 0; color: var(--muted); font-size: 7px; }
+.sequence-tools { display: flex; align-items: center; justify-content: flex-end; gap: 7px; flex-wrap: wrap; }
 .sequence-legend { display: flex; gap: 13px; color: #758286; font-size: 7px; }
 .sequence-legend span { display: flex; align-items: center; gap: 5px; }
 .sequence-legend i { width: 7px; height: 7px; border-radius: 2px; }
 .legend-on { background: var(--cyan); box-shadow: 0 0 6px #00e5ff80; }
 .legend-accent { background: var(--amber); box-shadow: 0 0 6px #ffb30080; }
-.sequencer-scroll { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-color: #3a474a #151b1d; scrollbar-width: thin; }
+.accent-mode, .export-button, .download-link, .share-button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  border: 1px solid #465357;
+  border-radius: 3px;
+  color: #b6c3c6;
+  background: linear-gradient(155deg, #293438, #171d1f);
+  font: 700 7px "Consolas", "SFMono-Regular", monospace;
+  letter-spacing: .08em;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.accent-mode.is-active { border-color: var(--amber); color: var(--amber); box-shadow: 0 0 8px #ffb30033; }
+.export-button { border-color: #007f8d; color: var(--cyan); }
+.export-button:disabled { opacity: .55; cursor: wait; }
+.download-link { border-color: #477b5c; color: #a7efba; }
+.accent-mode[hidden], .export-button[hidden], .download-link[hidden], .share-button[hidden] { display: none; }
+.export-status { margin: -4px 0 4px; color: #91a2a5; font: 7px "Consolas", "SFMono-Regular", monospace; letter-spacing: .08em; text-align: right; }
+.export-status:empty { display: none; }
+.sequencer-scroll { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-color: #3a474a #151b1d; scrollbar-width: thin; }
 .sequencer { min-width: 904px; }
 .step-header, .track-row { display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: center; gap: 8px; }
 .step-header { min-height: 20px; color: #778589; font-size: 7px; }
@@ -287,7 +312,7 @@ input[type="range"] {
   background: linear-gradient(155deg, #222b2e, #151b1d);
   box-shadow: inset 0 1px #ffffff08, inset 0 -2px #0007;
   cursor: pointer;
-  touch-action: none;
+  touch-action: manipulation;
   transition: background-color 80ms, box-shadow 80ms, transform 80ms;
 }
 .step-button.beat-start { border-left-color: #647276; }
@@ -303,6 +328,8 @@ input[type="range"] {
 .compact-heading h2 { font-size: 16px; }
 .pad-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
 .pad-panel-tools { display: flex; align-items: center; gap: 12px; }
+.pad-bank-select { display: flex; min-height: 44px; align-items: center; gap: 6px; color: var(--muted); font: 7px "Consolas", "SFMono-Regular", monospace; letter-spacing: .08em; }
+.pad-bank-select select { min-height: 44px; padding: 0 8px; border: 1px solid #465357; border-radius: 3px; color: var(--cyan); background: #171d1f; font: 700 8px "Consolas", "SFMono-Regular", monospace; }
 .live-pad {
   position: relative;
   display: flex;
@@ -345,6 +372,7 @@ input[type="range"] {
 .pad-chord { color: var(--violet); }
 .pad-lead { color: #44ebff; }
 .pad-fx { color: var(--coral); }
+.pad-tom { color: #f0a8ff; }
 .loop-toggle {
   display: flex;
   min-width: 110px;
@@ -463,7 +491,8 @@ input[type="range"] {
   .signal-route { gap: 4px; font-size: 6px; }
   .signal-route i { width: 7px; }
   .section-heading { align-items: flex-start; flex-direction: column; gap: 7px; }
-  .pad-panel-tools { width: 100%; justify-content: space-between; gap: 6px; }
+  .pad-panel-tools { width: 100%; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .sequence-tools { justify-content: flex-start; }
   .sequence-legend { flex-wrap: wrap; gap: 7px 12px; }
   .side-rack { grid-template-columns: 1fr; }
   .texture-button { min-height: 54px; }
