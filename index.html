@@ -11,8 +11,8 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <title>FLUXBOX FB-2084 — Groove system</title>
-    <link rel="stylesheet" href="./styles.css?v=5">
-    <script type="module" src="./app.js?v=5"></script>
+    <link rel="stylesheet" href="./styles.css?v=6">
+    <script type="module" src="./app.js?v=6"></script>
   </head>
   <body>
     <main class="machine" aria-label="FLUXBOX FB-2084 groovebox">
@@ -122,16 +122,18 @@
         <section class="pads-panel panel" aria-label="Pads de interpretación">
           <div class="section-heading compact-heading">
             <div><p class="eyebrow">02 — INTERPRETACIÓN EN VIVO</p><h2>Pads</h2></div>
-            <div class="pad-panel-tools">
-            <span class="section-note">3 BANCOS · 24 VOCES SINTETIZADAS</span>
+            <button class="loop-toggle" id="loop-pad" type="button" aria-label="Alternar loop ácido de un compás" aria-pressed="false">
+            <i aria-hidden="true"></i><span>ACID LOOP</span><small id="loop-state">1 BAR · OFF</small>
+            </button>
+          </div>
+          <div class="pad-bank-row">
+            <span class="section-note">5 BANCOS · 40 VOCES SINTETIZADAS</span>
             <div class="pad-bank-selector" role="group" aria-label="Banco de sonidos">
-              <button class="pad-bank-button" data-bank="core" type="button" aria-pressed="true"><i></i>CORE</button>
-              <button class="pad-bank-button" data-bank="percussion" type="button" aria-pressed="false"><i></i>PERC</button>
-              <button class="pad-bank-button" data-bank="synthfx" type="button" aria-pressed="false"><i></i>SYNTH / FX</button>
-            </div>
-              <button class="loop-toggle" id="loop-pad" type="button" aria-label="Alternar loop ácido de un compás" aria-pressed="false">
-                <i aria-hidden="true"></i><span>ACID LOOP</span><small id="loop-state">1 BAR · OFF</small>
-              </button>
+            <button class="pad-bank-button" data-bank="core" type="button" aria-pressed="true"><i></i>CORE</button>
+            <button class="pad-bank-button" data-bank="percussion" type="button" aria-pressed="false"><i></i>PERC</button>
+            <button class="pad-bank-button" data-bank="synthfx" type="button" aria-pressed="false"><i></i>SYNTH / FX</button>
+            <button class="pad-bank-button" data-bank="synth" type="button" aria-pressed="false"><i></i>SYNTH</button>
+            <button class="pad-bank-button" data-bank="modfx" type="button" aria-pressed="false"><i></i>MOD FX</button>
             </div>
           </div>
           <div class="pad-grid">

@@ -45,7 +45,35 @@ const PAD_BANKS = {
     { voice: "sweep", name: "RISER", detail: "FILTER SWEEP", color: "pad-fx" },
     { voice: "bell", name: "METAL PING", detail: "INHARMONIC", color: "pad-hat" },
   ],
+  synth: [
+    { voice: "reese", name: "REESE", detail: "DETUNED SUB", color: "pad-bass" },
+    { voice: "fmPluck", name: "FM PLUCK", detail: "BRIGHT · DECAY", color: "pad-chord" },
+    { voice: "organ", name: "ORGAN", detail: "DRAWBAR STACK", color: "pad-chord" },
+    { voice: "brass", name: "BRASS", detail: "SAW · FILTER", color: "pad-lead" },
+    { voice: "glass", name: "GLASS KEYS", detail: "SINE PARTIALS", color: "pad-hat" },
+    { voice: "arp", name: "ARP RISE", detail: "5 NOTE RUN", color: "pad-lead" },
+    { voice: "vocal", name: "VOCAL PAD", detail: "FORMANT STACK", color: "pad-chord" },
+    { voice: "pulseLead", name: "PULSE LEAD", detail: "SQUARE · RESO", color: "pad-fx" },
+  ],
+  modfx: [
+    { voice: "impact", name: "IMPACT", detail: "SUB · NOISE", color: "pad-kick" },
+    { voice: "reverse", name: "REVERSE", detail: "NOISE RISE", color: "pad-fx" },
+    { voice: "downlifter", name: "DOWNLIFTER", detail: "FILTER FALL", color: "pad-fx" },
+    { voice: "zap", name: "ZAP", detail: "PITCH DROP", color: "pad-fx" },
+    { voice: "siren", name: "SIREN", detail: "DUAL SWEEP", color: "pad-lead" },
+    { voice: "stutter", name: "STUTTER", detail: "NOISE GATE", color: "pad-hat" },
+    { voice: "vinylStop", name: "VINYL STOP", detail: "PITCH DIVE", color: "pad-snare" },
+    { voice: "metalHit", name: "METAL HIT", detail: "INHARMONIC", color: "pad-hat" },
+  ],
 };
+
+const TRACK_EXTRA_VOICES = [
+  { voice: "hatOpen", name: "OPEN HAT" },
+];
+const AVAILABLE_VOICES = new Set([
+  ...Object.values(PAD_BANKS).flatMap((bank) => bank.map((pad) => pad.voice)),
+  ...TRACK_EXTRA_VOICES.map((voice) => voice.voice),
+]);
 
 const PRESETS = {
   discoteque: {
@@ -131,6 +159,7 @@ function presetState(presetName = "discoteque") {
     pattern: makePattern(preset.steps),
     accents: TRACKS.map(() => Array(STEP_COUNT).fill(false)),
     mutes: TRACKS.map(() => false),
+    trackVoices: TRACKS.map((track) => track.voice),
     master: { ...preset.master },
     effects: { ...preset.effects },
     noise: { level: preset.noise.level, textures: { ...preset.noise.textures } },
@@ -162,6 +191,12 @@ function restoreState() {
     restored.pattern = saved.pattern;
     restored.accents = saved.accents;
     restored.mutes = saved.mutes.map(Boolean);
+    const savedVoices = Array.isArray(saved.trackVoices) ? saved.trackVoices : [];
+    restored.trackVoices = TRACKS.map((track, index) =>
+      typeof savedVoices[index] === "string" && AVAILABLE_VOICES.has(savedVoices[index])
+        ? savedVoices[index]
+        : track.voice,
+    );
     restored.master = {
       cutoff: clamp(Number(saved.master.cutoff) || 18000, 200, 18000),
       resonance: clamp(Number(saved.master.resonance) || 0.7, 0.1, 12),
@@ -474,6 +509,83 @@ function triggerPump(engine, start, effects) {
   param.setTargetAtTime(1, start + 0.045, 0.11);
 }
 
+function playFmPluck(engine, { start, frequency = 330, duration = 0.38, level = 0.22, output, velocity = 1 }) {
+  const { context } = engine;
+  const carrier = context.createOscillator();
+  const modulator = context.createOscillator();
+  const modulationDepth = context.createGain();
+  const voiceGain = context.createGain();
+  carrier.type = "sine";
+  carrier.frequency.setValueAtTime(frequency, start);
+  modulator.type = "sine";
+  modulator.frequency.setValueAtTime(frequency * 2.01, start);
+  modulationDepth.gain.setValueAtTime(frequency * 0.32, start);
+  modulationDepth.gain.exponentialRampToValueAtTime(0.1, start + duration * 0.65);
+  envelope(voiceGain.gain, start, level * velocity, 0.0001, 0.002, duration);
+  modulator.connect(modulationDepth);
+  modulationDepth.connect(carrier.frequency);
+  carrier.connect(voiceGain);
+  voiceGain.connect(output || engine.liveBus);
+  carrier.start(start);
+  modulator.start(start);
+  carrier.stop(start + duration + 0.04);
+  modulator.stop(start + duration + 0.04);
+  carrier.onended = () => {
+    carrier.disconnect();
+    modulator.disconnect();
+    modulationDepth.disconnect();
+    voiceGain.disconnect();
+  };
+}
+
+function playNoiseSweep(engine, {
+  start, duration, level, frequencyStart, frequencyEnd, filterType = "bandpass",
+  attack = 0.08, output = engine.liveBus, velocity = 1,
+}) {
+  const { context } = engine;
+  const source = context.createBufferSource();
+  const filter = context.createBiquadFilter();
+  const gain = context.createGain();
+  source.buffer = engine.noiseBuffer;
+  filter.type = filterType;
+  filter.frequency.setValueAtTime(frequencyStart, start);
+  filter.frequency.exponentialRampToValueAtTime(frequencyEnd, start + duration);
+  filter.Q.setValueAtTime(0.8, start);
+  envelope(gain.gain, start, level * velocity, 0.0001, attack, duration);
+  source.connect(filter);
+  filter.connect(gain);
+  gain.connect(output);
+  source.start(start);
+  source.stop(start + duration + attack + 0.025);
+  source.onended = () => {
+    source.disconnect();
+    filter.disconnect();
+    gain.disconnect();
+  };
+}
+
+function playSiren(engine, { start, duration = 0.72, level = 0.13, output = engine.liveBus, velocity = 1 }) {
+  const { context } = engine;
+  const oscillators = [context.createOscillator(), context.createOscillator()];
+  const gains = oscillators.map(() => context.createGain());
+  oscillators.forEach((oscillator, index) => {
+    oscillator.type = "triangle";
+    oscillator.frequency.setValueAtTime(410 + index * 9, start);
+    oscillator.frequency.exponentialRampToValueAtTime(880 + index * 12, start + duration * 0.33);
+    oscillator.frequency.exponentialRampToValueAtTime(420 + index * 10, start + duration * 0.68);
+    oscillator.frequency.exponentialRampToValueAtTime(760 + index * 14, start + duration);
+    envelope(gains[index].gain, start, level * velocity / 2, 0.0001, 0.018, duration);
+    oscillator.connect(gains[index]);
+    gains[index].connect(output);
+    oscillator.start(start);
+    oscillator.stop(start + duration + 0.05);
+  });
+  oscillators[0].onended = () => {
+    oscillators.forEach((oscillator) => oscillator.disconnect());
+    gains.forEach((gain) => gain.disconnect());
+  };
+}
+
 function synthesizeVoice(engine, name, { when, velocity = 1, output, effects = state.effects } = {}) {
   const start = when ?? engine.context.currentTime + 0.008;
   const destination = output || engine.liveBus;
@@ -590,27 +702,105 @@ function synthesizeVoice(engine, name, { when, velocity = 1, output, effects = s
         tone(engine, { frequency, type: "sine", start, duration, level, attack: 0.001, velocity, output: destination });
       });
       break;
+    case "reese":
+      playFilteredStack(engine, {
+        frequencies: [55, 55, 110, 110], start, duration: 0.52,
+        level: 0.22, cutoffStart: 1100, cutoffEnd: 160, detune: 16,
+        filterQ: 4, velocity, output: destination,
+      });
+      break;
+    case "fmPluck":
+      playFmPluck(engine, { start, frequency: 330, duration: 0.42, level: 0.25, velocity, output: destination });
+      break;
+    case "organ":
+      playFilteredStack(engine, {
+        frequencies: [110, 220, 330, 440], start, duration: 0.52,
+        level: 0.14, cutoffStart: 3200, cutoffEnd: 1800, detune: 0.4,
+        oscillatorType: "sine", filterQ: 0.7, velocity, output: destination,
+      });
+      break;
+    case "brass":
+      playFilteredStack(engine, {
+        frequencies: [220, 277.18, 329.63], start, duration: 0.46,
+        level: 0.21, cutoffStart: 2600, cutoffEnd: 680, detune: 4,
+        filterQ: 3.4, velocity, output: destination,
+      });
+      break;
+    case "glass":
+      [[1318, 0.15, 0.58], [1976, 0.09, 0.4], [2637, 0.045, 0.29]].forEach(([frequency, level, duration]) => {
+        tone(engine, { frequency, type: "sine", start, duration, level, attack: 0.001, velocity, output: destination });
+      });
+      break;
+    case "arp":
+      [220, 277.18, 329.63, 392, 523.25].forEach((frequency, index) => {
+        tone(engine, {
+          frequency, type: "triangle", start: start + index * 0.065, duration: 0.19,
+          level: 0.12, attack: 0.002, velocity, output: destination,
+        });
+      });
+      break;
+    case "vocal":
+      playFilteredStack(engine, {
+        frequencies: [220, 277.18, 329.63, 440], start, duration: 0.57,
+        level: 0.16, cutoffStart: 1700, cutoffEnd: 520, detune: 1.5,
+        filterQ: 5.2, velocity, output: destination,
+      });
+      break;
+    case "pulseLead":
+      playFilteredStack(engine, {
+        frequencies: [220, 330], start, duration: 0.36,
+        level: 0.18, cutoffStart: 2600, cutoffEnd: 730, detune: 2,
+        oscillatorType: "square", filterQ: 5.5, velocity, output: destination,
+      });
+      break;
+    case "impact":
+      tone(engine, { frequency: 105, endFrequency: 32, start, duration: 0.68, level: 0.72, velocity, output: destination });
+      noiseVoice(engine, { start, duration: 0.28, level: 0.21, lowpass: 620, attack: 0.004, velocity, output: destination });
+      triggerPump(engine, start, effects);
+      break;
+    case "reverse":
+      playNoiseSweep(engine, {
+        start, duration: 0.88, level: 0.25, frequencyStart: 9200, frequencyEnd: 220,
+        filterType: "bandpass", attack: 0.2, velocity, output: destination,
+      });
+      break;
+    case "downlifter":
+      playNoiseSweep(engine, {
+        start, duration: 0.78, level: 0.23, frequencyStart: 7600, frequencyEnd: 170,
+        filterType: "lowpass", attack: 0.015, velocity, output: destination,
+      });
+      break;
+    case "zap":
+      tone(engine, { frequency: 1450, endFrequency: 48, start, duration: 0.31, level: 0.43, velocity, output: destination });
+      tone(engine, { frequency: 2175, endFrequency: 96, type: "triangle", start, duration: 0.18, level: 0.13, velocity, output: destination });
+      break;
+    case "siren":
+      playSiren(engine, { start, duration: 0.72, level: 0.15, velocity, output: destination });
+      break;
+    case "stutter":
+      for (let index = 0; index < 8; index += 1) {
+        noiseVoice(engine, {
+          start: start + index * 0.048, duration: 0.027, level: 0.19 - index * 0.012,
+          highpass: 4300 + index * 350, attack: 0.001, velocity, output: destination,
+        });
+      }
+      break;
+    case "vinylStop":
+      tone(engine, { frequency: 420, endFrequency: 48, type: "sawtooth", start, duration: 0.52, level: 0.24, velocity, output: destination });
+      noiseVoice(engine, { start, duration: 0.18, level: 0.09, highpass: 5100, velocity, output: destination });
+      break;
+    case "metalHit":
+      playFilteredStack(engine, {
+        frequencies: [587, 941, 1547, 2179], start, duration: 0.62,
+        level: 0.12, cutoffStart: 5200, cutoffEnd: 1500, detune: 7,
+        oscillatorType: "sine", filterQ: 0.8, velocity, output: destination,
+      });
+      break;
     case "sweep": {
-      const { context } = engine;
-      const filter = context.createBiquadFilter();
-      const source = context.createBufferSource();
-      const gain = context.createGain();
-      source.buffer = engine.noiseBuffer;
-      filter.type = "bandpass";
-      filter.frequency.setValueAtTime(250, start);
-      filter.frequency.exponentialRampToValueAtTime(9000, start + 0.9);
-      filter.Q.setValueAtTime(0.8, start);
-      envelope(gain.gain, start, 0.2 * velocity, 0.0001, 0.1, 0.85);
-      source.connect(filter);
-      filter.connect(gain);
-      gain.connect(destination);
-      source.start(start);
-      source.stop(start + 1);
-      source.onended = () => {
-        source.disconnect();
-        filter.disconnect();
-        gain.disconnect();
-      };
+      playNoiseSweep(engine, {
+        start, duration: 0.9, level: 0.2, frequencyStart: 250, frequencyEnd: 9000,
+        filterType: "bandpass", attack: 0.1, velocity, output: destination,
+      });
       break;
     }
     case "burst":
@@ -731,7 +921,7 @@ function scheduleLookahead() {
       TRACKS.forEach((track, trackIndex) => {
         if (state.mutes[trackIndex] || !state.pattern[trackIndex][step]) return;
         const velocity = state.accents[trackIndex][step] ? 1.28 : 1;
-        synthesizeVoice(audio, track.voice, { when: eventTime, velocity, output: runBus });
+        synthesizeVoice(audio, state.trackVoices[trackIndex], { when: eventTime, velocity, output: runBus });
       });
       visualEvents.push({ time: eventTime, step });
     }
@@ -813,7 +1003,7 @@ function buildSequencer() {
   const root = document.querySelector("#sequencer");
   const heading = document.createElement("div");
   heading.className = "step-header";
-  heading.innerHTML = '<div class="step-header-label">PISTA / MUTE</div>';
+  heading.innerHTML = '<div class="step-header-label">PISTA / MUTE</div><div class="step-header-voice">SONIDO</div>';
   const numbers = document.createElement("div");
   numbers.className = "step-grid step-numbers";
   for (let step = 0; step < STEP_COUNT; step += 1) {
@@ -849,6 +1039,27 @@ function buildSequencer() {
     });
     mute.classList.toggle("muted", state.mutes[trackIndex]);
     control.append(name, mute);
+    const voiceSelect = document.createElement("select");
+    voiceSelect.className = "track-voice";
+    voiceSelect.setAttribute("aria-label", `Sonido de pista ${track.name}`);
+    Object.entries(PAD_BANKS).forEach(([bankName, pads]) => {
+      const group = document.createElement("optgroup");
+      group.label = bankName.replace("synthfx", "SYNTH / FX").replace("modfx", "MOD FX").toUpperCase();
+      const options = bankName === "core" ? [...pads, ...TRACK_EXTRA_VOICES] : pads;
+      options.forEach((pad) => {
+        const option = document.createElement("option");
+        option.value = pad.voice;
+        option.textContent = pad.name;
+        group.append(option);
+      });
+      voiceSelect.append(group);
+    });
+    voiceSelect.value = state.trackVoices[trackIndex];
+    voiceSelect.addEventListener("change", () => {
+      state.trackVoices[trackIndex] = voiceSelect.value;
+      markCustom();
+      saveState();
+    });
     const grid = document.createElement("div");
     grid.className = "step-grid";
     grid.setAttribute("role", "presentation");
@@ -882,7 +1093,7 @@ function buildSequencer() {
       grid.append(button);
       updateStepButton(button, trackIndex, step);
     }
-    row.append(control, grid);
+    row.append(control, voiceSelect, grid);
     root.append(row);
   });
 }
@@ -952,6 +1163,7 @@ function syncControls() {
     button.classList.toggle("is-active", enabled);
   });
   TRACKS.forEach((_, trackIndex) => {
+    document.querySelectorAll(".track-voice")[trackIndex].value = state.trackVoices[trackIndex];
     for (let step = 0; step < STEP_COUNT; step += 1) {
       updateStepButton(stepButtons[trackIndex * STEP_COUNT + step], trackIndex, step);
     }
@@ -1093,7 +1305,7 @@ async function exportPatternWav() {
       const when = 0.025 + step * stepDuration + (step % 2 ? stepDuration * state.swing / 100 : 0);
       TRACKS.forEach((track, trackIndex) => {
         if (state.mutes[trackIndex] || !state.pattern[trackIndex][step]) return;
-        synthesizeVoice(engine, track.voice, {
+        synthesizeVoice(engine, state.trackVoices[trackIndex], {
           when,
           velocity: state.accents[trackIndex][step] ? 1.28 : 1,
           output,
