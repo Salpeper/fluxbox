@@ -76,6 +76,14 @@ const PAD_BANKS = {
     { voice: "deepChord", name: "DEEP MIN7", detail: "C3 · LOW STAB", color: "pad-chord" },
   ],
 };
+const PAD_BANK_LABELS = {
+  core: "CORE",
+  percussion: "PERC",
+  synthfx: "SYNTH / FX",
+  synth: "SYNTH",
+  modfx: "MOD FX",
+  lowanalog: "LOW / ANALOG",
+};
 
 const TRACK_EXTRA_VOICES = [
   { voice: "hatOpen", name: "OPEN HAT" },
@@ -84,6 +92,18 @@ const AVAILABLE_VOICES = new Set([
   ...Object.values(PAD_BANKS).flatMap((bank) => bank.map((pad) => pad.voice)),
   ...TRACK_EXTRA_VOICES.map((voice) => voice.voice),
 ]);
+const OSCILLATOR_TYPES = new Set(["original", "sine", "triangle", "sawtooth", "square"]);
+const FILTER_TYPES = new Set(["lowpass", "highpass", "bandpass"]);
+const DEFAULT_SOUND_PATCH = {
+  oscillator: "original",
+  octave: 0,
+  filterType: "lowpass",
+  cutoff: 20000,
+  resonance: 0.7,
+  decay: 100,
+  drive: 0,
+  volume: 100,
+};
 
 const PRESETS = {
   discoteque: {
@@ -153,6 +173,28 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
+function normalizeSoundPatch(value) {
+  const patch = value && typeof value === "object" ? value : {};
+  const numberOr = (key, fallback, min, max) => {
+    const number = Number(patch[key]);
+    return clamp(Number.isFinite(number) ? number : fallback, min, max);
+  };
+  return {
+    oscillator: OSCILLATOR_TYPES.has(patch.oscillator) ? patch.oscillator : DEFAULT_SOUND_PATCH.oscillator,
+    octave: Math.round(numberOr("octave", DEFAULT_SOUND_PATCH.octave, -2, 2)),
+    filterType: FILTER_TYPES.has(patch.filterType) ? patch.filterType : DEFAULT_SOUND_PATCH.filterType,
+    cutoff: numberOr("cutoff", DEFAULT_SOUND_PATCH.cutoff, 20, 20000),
+    resonance: numberOr("resonance", DEFAULT_SOUND_PATCH.resonance, 0.1, 18),
+    decay: numberOr("decay", DEFAULT_SOUND_PATCH.decay, 25, 200),
+    drive: numberOr("drive", DEFAULT_SOUND_PATCH.drive, 0, 100),
+    volume: numberOr("volume", DEFAULT_SOUND_PATCH.volume, 0, 150),
+  };
+}
+
+function createSoundPatches() {
+  return Object.fromEntries([...AVAILABLE_VOICES].map((voice) => [voice, { ...DEFAULT_SOUND_PATCH }]));
+}
+
 function makePattern(definitions) {
   return TRACKS.map((track) =>
     Array.from({ length: STEP_COUNT }, (_, step) => definitions[track.id]?.includes(step) ?? false),
@@ -170,6 +212,8 @@ function presetState(presetName = "discoteque") {
     accents: TRACKS.map(() => Array(STEP_COUNT).fill(false)),
     mutes: TRACKS.map(() => false),
     trackVoices: TRACKS.map((track) => track.voice),
+    soundPatches: createSoundPatches(),
+    selectedVoice: PAD_BANKS.core[0].voice,
     master: { ...preset.master },
     effects: { ...preset.effects },
     noise: { level: preset.noise.level, textures: { ...preset.noise.textures } },
@@ -225,6 +269,14 @@ function restoreState() {
       textures: Object.fromEntries(["vinyl", "tape", "rain", "space"].map((name) => [name, Boolean(textures[name])])),
     };
     restored.padBank = Object.prototype.hasOwnProperty.call(PAD_BANKS, saved.padBank) ? saved.padBank : "core";
+    const savedPatches = saved.soundPatches && typeof saved.soundPatches === "object" ? saved.soundPatches : {};
+    restored.soundPatches = Object.fromEntries([...AVAILABLE_VOICES].map((voice) => [
+      voice,
+      normalizeSoundPatch(savedPatches[voice]),
+    ]));
+    restored.selectedVoice = typeof saved.selectedVoice === "string" && AVAILABLE_VOICES.has(saved.selectedVoice)
+      ? saved.selectedVoice
+      : PAD_BANKS[restored.padBank][0].voice;
     return restored;
   } catch (error) {
     setStatus("ERROR AL RECUPERAR EL ESTADO LOCAL", "error");
@@ -267,6 +319,63 @@ function makeDriveCurve(amount) {
     curve[index] = Math.tanh(drive * x) / normalization;
   }
   return curve;
+}
+
+function configureVoicePatchBus(engine, bus, patch) {
+  const now = engine.context.currentTime;
+  bus.filter.type = patch.filterType;
+  bus.filter.frequency.setTargetAtTime(patch.cutoff, now, 0.012);
+  bus.filter.Q.setTargetAtTime(patch.resonance, now, 0.012);
+  if (bus.drive !== patch.drive) {
+    bus.shaper.curve = patch.drive === 0 ? null : makeDriveCurve(patch.drive / 100);
+    bus.drive = patch.drive;
+  }
+  bus.gain.gain.setTargetAtTime(patch.volume / 100, now, 0.012);
+}
+
+function getVoicePatchOutput(engine, name, destination, patch) {
+  let voices = engine.voicePatchBuses.get(destination);
+  if (!voices) {
+    voices = new Map();
+    engine.voicePatchBuses.set(destination, voices);
+  }
+  if (voices.has(name)) return voices.get(name).input;
+
+  const { context } = engine;
+  const input = context.createGain();
+  const filter = context.createBiquadFilter();
+  const shaper = context.createWaveShaper();
+  const gain = context.createGain();
+  const bus = { input, filter, shaper, gain, drive: null };
+  shaper.oversample = "none";
+  input.connect(filter);
+  filter.connect(shaper);
+  shaper.connect(gain);
+  gain.connect(destination);
+  configureVoicePatchBus(engine, bus, patch);
+  voices.set(name, bus);
+  return input;
+}
+
+function applyVoicePatch(name) {
+  if (!audio) return;
+  const patch = state.soundPatches[name];
+  for (const voices of audio.voicePatchBuses.values()) {
+    const bus = voices.get(name);
+    if (bus) configureVoicePatchBus(audio, bus, patch);
+  }
+}
+
+function disconnectVoicePatchBuses(engine, destination) {
+  const voices = engine.voicePatchBuses.get(destination);
+  if (!voices) return;
+  for (const bus of voices.values()) {
+    bus.input.disconnect();
+    bus.filter.disconnect();
+    bus.shaper.disconnect();
+    bus.gain.disconnect();
+  }
+  engine.voicePatchBuses.delete(destination);
 }
 
 function createNoiseBuffer(context, duration = 1) {
@@ -358,7 +467,7 @@ function createAudioEngine(context = null) {
   return {
     context, liveBus, inputBus, pumpGain, masterGain, masterFilter, shaper, compressor,
     analyser, noiseBuffer, delay, delaySend, delayFeedback, delayWet,
-    phaserSend, phaserWet, phaserLfo, noises: new Map(),
+    phaserSend, phaserWet, phaserLfo, noises: new Map(), voicePatchBuses: new Map(),
   };
 }
 
@@ -390,16 +499,35 @@ function envelope(param, start, peak, end, attack, decay) {
   param.exponentialRampToValueAtTime(Math.max(end, 0.0001), start + attack + decay);
 }
 
+function soundPatch(engine) {
+  return engine.currentVoicePatch || DEFAULT_SOUND_PATCH;
+}
+
+function patchFrequency(engine, frequency) {
+  const tuned = frequency * (2 ** soundPatch(engine).octave);
+  return clamp(tuned, 20, engine.context.sampleRate / 2);
+}
+
+function patchDuration(engine, duration) {
+  return duration * soundPatch(engine).decay / 100;
+}
+
+function patchOscillator(engine, original) {
+  const selected = soundPatch(engine).oscillator;
+  return selected === "original" ? original : selected;
+}
+
 function tone(engine, {
   frequency, endFrequency, type = "sine", start, duration, level, attack = 0.004,
   detune = 0, output = engine.liveBus, velocity = 1,
 }) {
   const { context } = engine;
+  duration = patchDuration(engine, duration);
   const oscillator = context.createOscillator();
   const gain = context.createGain();
-  oscillator.type = type;
-  oscillator.frequency.setValueAtTime(frequency, start);
-  if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(endFrequency, start + duration);
+  oscillator.type = patchOscillator(engine, type);
+  oscillator.frequency.setValueAtTime(patchFrequency(engine, frequency), start);
+  if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(patchFrequency(engine, endFrequency), start + duration);
   oscillator.detune.value = detune;
   envelope(gain.gain, start, level * velocity, 0.0001, attack, duration);
   oscillator.connect(gain);
@@ -417,6 +545,8 @@ function noiseVoice(engine, {
   output = engine.liveBus, velocity = 1,
 }) {
   const { context } = engine;
+  duration = patchDuration(engine, duration);
+  const centerFrequency = patchFrequency(engine, lowpass);
   const source = context.createBufferSource();
   const gain = context.createGain();
   source.buffer = engine.noiseBuffer;
@@ -424,12 +554,12 @@ function noiseVoice(engine, {
   if (bands > 1) {
     filter = context.createBiquadFilter();
     filter.type = "bandpass";
-    filter.frequency.setValueAtTime(lowpass, start);
+    filter.frequency.setValueAtTime(centerFrequency, start);
     filter.Q.value = 0.85;
   } else {
     filter = context.createBiquadFilter();
     filter.type = highpass ? "highpass" : "lowpass";
-    filter.frequency.setValueAtTime(highpass || lowpass, start);
+    filter.frequency.setValueAtTime(patchFrequency(engine, highpass || lowpass), start);
     filter.Q.value = 0.7;
   }
   envelope(gain.gain, start, level * velocity, 0.0001, attack, duration);
@@ -450,11 +580,12 @@ function playFilteredStack(engine, {
   output = engine.liveBus, velocity = 1, oscillatorType = "sawtooth", filterQ = 2.2,
 }) {
   const { context } = engine;
+  duration = patchDuration(engine, duration);
   const filter = context.createBiquadFilter();
   const voiceGain = context.createGain();
   filter.type = "lowpass";
-  filter.frequency.setValueAtTime(cutoffStart, start);
-  filter.frequency.exponentialRampToValueAtTime(cutoffEnd, start + duration);
+  filter.frequency.setValueAtTime(patchFrequency(engine, cutoffStart), start);
+  filter.frequency.exponentialRampToValueAtTime(patchFrequency(engine, cutoffEnd), start + duration);
   filter.Q.value = filterQ;
   envelope(voiceGain.gain, start, level * velocity, 0.0001, 0.008, duration);
   filter.connect(voiceGain);
@@ -462,8 +593,8 @@ function playFilteredStack(engine, {
 
   const oscillators = frequencies.map((frequency, index) => {
     const oscillator = context.createOscillator();
-    oscillator.type = oscillatorType;
-    oscillator.frequency.setValueAtTime(frequency, start);
+    oscillator.type = patchOscillator(engine, oscillatorType);
+    oscillator.frequency.setValueAtTime(patchFrequency(engine, frequency), start);
     oscillator.detune.value = index % 2 === 0 ? -detune : detune;
     oscillator.connect(filter);
     oscillator.start(start);
@@ -482,17 +613,19 @@ function playBass(engine, {
   cutoffEnd = 180, resonance = 7, output = engine.liveBus, velocity = 1,
 }) {
   const { context } = engine;
+  duration = patchDuration(engine, duration);
+  frequency = patchFrequency(engine, frequency);
   const filter = context.createBiquadFilter();
   const voiceGain = context.createGain();
   const saw = context.createOscillator();
   const sub = context.createOscillator();
   filter.type = "lowpass";
-  filter.frequency.setValueAtTime(cutoffStart, start);
-  filter.frequency.exponentialRampToValueAtTime(cutoffEnd, start + duration * 0.91);
+  filter.frequency.setValueAtTime(patchFrequency(engine, cutoffStart), start);
+  filter.frequency.exponentialRampToValueAtTime(patchFrequency(engine, cutoffEnd), start + duration * 0.91);
   filter.Q.value = resonance;
-  saw.type = "sawtooth";
+  saw.type = patchOscillator(engine, "sawtooth");
   saw.frequency.setValueAtTime(frequency * 2, start);
-  sub.type = "sine";
+  sub.type = patchOscillator(engine, "sine");
   sub.frequency.setValueAtTime(frequency, start);
   envelope(voiceGain.gain, start, level * velocity, 0.0001, 0.004, duration);
   saw.connect(filter);
@@ -521,11 +654,13 @@ function triggerPump(engine, start, effects) {
 
 function playFmPluck(engine, { start, frequency = 330, duration = 0.38, level = 0.22, output, velocity = 1 }) {
   const { context } = engine;
+  duration = patchDuration(engine, duration);
+  frequency = patchFrequency(engine, frequency);
   const carrier = context.createOscillator();
   const modulator = context.createOscillator();
   const modulationDepth = context.createGain();
   const voiceGain = context.createGain();
-  carrier.type = "sine";
+  carrier.type = patchOscillator(engine, "sine");
   carrier.frequency.setValueAtTime(frequency, start);
   modulator.type = "sine";
   modulator.frequency.setValueAtTime(frequency * 2.01, start);
@@ -553,13 +688,14 @@ function playNoiseSweep(engine, {
   attack = 0.08, output = engine.liveBus, velocity = 1,
 }) {
   const { context } = engine;
+  duration = patchDuration(engine, duration);
   const source = context.createBufferSource();
   const filter = context.createBiquadFilter();
   const gain = context.createGain();
   source.buffer = engine.noiseBuffer;
   filter.type = filterType;
-  filter.frequency.setValueAtTime(frequencyStart, start);
-  filter.frequency.exponentialRampToValueAtTime(frequencyEnd, start + duration);
+  filter.frequency.setValueAtTime(patchFrequency(engine, frequencyStart), start);
+  filter.frequency.exponentialRampToValueAtTime(patchFrequency(engine, frequencyEnd), start + duration);
   filter.Q.setValueAtTime(0.8, start);
   envelope(gain.gain, start, level * velocity, 0.0001, attack, duration);
   source.connect(filter);
@@ -576,14 +712,15 @@ function playNoiseSweep(engine, {
 
 function playSiren(engine, { start, duration = 0.72, level = 0.13, output = engine.liveBus, velocity = 1 }) {
   const { context } = engine;
+  duration = patchDuration(engine, duration);
   const oscillators = [context.createOscillator(), context.createOscillator()];
   const gains = oscillators.map(() => context.createGain());
   oscillators.forEach((oscillator, index) => {
-    oscillator.type = "triangle";
-    oscillator.frequency.setValueAtTime(410 + index * 9, start);
-    oscillator.frequency.exponentialRampToValueAtTime(880 + index * 12, start + duration * 0.33);
-    oscillator.frequency.exponentialRampToValueAtTime(420 + index * 10, start + duration * 0.68);
-    oscillator.frequency.exponentialRampToValueAtTime(760 + index * 14, start + duration);
+    oscillator.type = patchOscillator(engine, "triangle");
+    oscillator.frequency.setValueAtTime(patchFrequency(engine, 410 + index * 9), start);
+    oscillator.frequency.exponentialRampToValueAtTime(patchFrequency(engine, 880 + index * 12), start + duration * 0.33);
+    oscillator.frequency.exponentialRampToValueAtTime(patchFrequency(engine, 420 + index * 10), start + duration * 0.68);
+    oscillator.frequency.exponentialRampToValueAtTime(patchFrequency(engine, 760 + index * 14), start + duration);
     envelope(gains[index].gain, start, level * velocity / 2, 0.0001, 0.018, duration);
     oscillator.connect(gains[index]);
     gains[index].connect(output);
@@ -598,7 +735,9 @@ function playSiren(engine, { start, duration = 0.72, level = 0.13, output = engi
 
 function synthesizeVoice(engine, name, { when, velocity = 1, output, effects = state.effects } = {}) {
   const start = when ?? engine.context.currentTime + 0.008;
-  const destination = output || engine.liveBus;
+  const patch = state.soundPatches[name] || DEFAULT_SOUND_PATCH;
+  engine.currentVoicePatch = patch;
+  const destination = getVoicePatchOutput(engine, name, output || engine.liveBus, patch);
 
   switch (name) {
     case "kick":
@@ -1039,6 +1178,7 @@ function stopTransport() {
   window.clearInterval(schedulerTimer);
   schedulerTimer = 0;
   if (runBus) {
+    if (audio) disconnectVoicePatchBuses(audio, runBus);
     runBus.disconnect();
     runBus = null;
   }
@@ -1108,7 +1248,7 @@ function buildSequencer() {
     voiceSelect.setAttribute("aria-label", `Sonido de pista ${track.name}`);
     Object.entries(PAD_BANKS).forEach(([bankName, pads]) => {
       const group = document.createElement("optgroup");
-      group.label = bankName.replace("synthfx", "SYNTH / FX").replace("modfx", "MOD FX").toUpperCase();
+      group.label = PAD_BANK_LABELS[bankName];
       const options = bankName === "core" ? [...pads, ...TRACK_EXTRA_VOICES] : pads;
       options.forEach((pad) => {
         const option = document.createElement("option");
@@ -1187,12 +1327,104 @@ function renderPadBank() {
   document.querySelectorAll(".live-pad").forEach((button, index) => {
     const pad = PAD_BANKS[bank][index];
     button.dataset.sound = pad.voice;
-    button.className = `live-pad ${pad.color}`;
+    button.className = `live-pad ${pad.color}${pad.voice === state.selectedVoice ? " is-selected" : ""}`;
     button.setAttribute("aria-label", `Pad ${index + 1}: ${pad.name}`);
     button.querySelector(".pad-index").textContent = String(index + 1).padStart(2, "0");
     button.querySelector("strong").textContent = pad.name;
     button.querySelector("small").textContent = pad.detail;
   });
+  syncSelectedVoice();
+}
+
+function buildPatchVoiceSelect() {
+  const select = document.querySelector("#patch-voice");
+  Object.entries(PAD_BANKS).forEach(([bankName, pads]) => {
+    const group = document.createElement("optgroup");
+    group.label = PAD_BANK_LABELS[bankName];
+    pads.forEach((pad) => {
+      const option = document.createElement("option");
+      option.value = pad.voice;
+      option.textContent = pad.name;
+      group.append(option);
+    });
+    select.append(group);
+  });
+  if (TRACK_EXTRA_VOICES.length) {
+    const group = document.createElement("optgroup");
+    group.label = "OTROS";
+    TRACK_EXTRA_VOICES.forEach((voice) => {
+      const option = document.createElement("option");
+      option.value = voice.voice;
+      option.textContent = voice.name;
+      group.append(option);
+    });
+    select.append(group);
+  }
+}
+
+function voiceName(name) {
+  for (const pads of Object.values(PAD_BANKS)) {
+    const pad = pads.find((entry) => entry.voice === name);
+    if (pad) return pad.name;
+  }
+  return TRACK_EXTRA_VOICES.find((entry) => entry.voice === name)?.name || name.toUpperCase();
+}
+
+function syncSelectedVoice() {
+  const name = voiceName(state.selectedVoice);
+  document.querySelectorAll(".live-pad").forEach((button) => {
+    const selected = button.dataset.sound === state.selectedVoice;
+    button.classList.toggle("is-selected", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  });
+  document.querySelector("#selected-pad-name").textContent = name;
+  document.querySelector("#patch-voice-name").textContent = name;
+  document.querySelector("#patch-voice").value = state.selectedVoice;
+}
+
+function syncPatchEditor() {
+  const patch = state.soundPatches[state.selectedVoice] || DEFAULT_SOUND_PATCH;
+  document.querySelector("#patch-oscillator").value = patch.oscillator;
+  document.querySelector("#patch-octave").value = String(patch.octave);
+  document.querySelector("#patch-filter").value = patch.filterType;
+  document.querySelector("#patch-cutoff").value = String(Math.round(1000 * Math.log(patch.cutoff / 20) / Math.log(1000)));
+  document.querySelector("#patch-cutoff-value").textContent = patch.cutoff >= 1000
+    ? `${(patch.cutoff / 1000).toFixed(patch.cutoff >= 10000 ? 1 : 2)} kHz`
+    : `${Math.round(patch.cutoff)} Hz`;
+  document.querySelector("#patch-resonance").value = String(patch.resonance);
+  document.querySelector("#patch-resonance-value").textContent = patch.resonance.toFixed(1);
+  document.querySelector("#patch-decay").value = String(patch.decay);
+  document.querySelector("#patch-decay-value").textContent = `${patch.decay}%`;
+  document.querySelector("#patch-drive").value = String(patch.drive);
+  document.querySelector("#patch-drive-value").textContent = `${patch.drive}%`;
+  document.querySelector("#patch-volume").value = String(patch.volume);
+  document.querySelector("#patch-volume-value").textContent = `${patch.volume}%`;
+}
+
+function selectSound(name, revealPad = false) {
+  if (!AVAILABLE_VOICES.has(name)) return;
+  const bank = revealPad
+    ? Object.entries(PAD_BANKS).find(([, pads]) => pads.some((pad) => pad.voice === name))?.[0]
+    : null;
+  if (state.selectedVoice === name && (!bank || state.padBank === bank)) return;
+  state.selectedVoice = name;
+  if (bank) {
+    state.padBank = bank;
+    renderPadBank();
+  } else {
+    syncSelectedVoice();
+  }
+  syncPatchEditor();
+  saveState();
+}
+
+function setSoundPatch(key, value) {
+  const name = state.selectedVoice;
+  state.soundPatches[name] = normalizeSoundPatch({ ...state.soundPatches[name], [key]: value });
+  markCustom();
+  applyVoicePatch(name);
+  syncPatchEditor();
+  saveState();
 }
 
 function syncControls() {
@@ -1221,6 +1453,7 @@ function syncControls() {
   document.querySelector("#noise-level").value = String(state.noise.level);
   document.querySelector("#noise-value").textContent = `${state.noise.level}%`;
   renderPadBank();
+  syncPatchEditor();
   document.querySelectorAll(".texture-button").forEach((button) => {
     const enabled = Boolean(state.noise.textures[button.dataset.texture]);
     button.setAttribute("aria-pressed", String(enabled));
@@ -1241,6 +1474,7 @@ function syncControls() {
 function applyPreset(name) {
   if (!PRESETS[name]) return;
   const next = presetState(name);
+  next.soundPatches = state.soundPatches;
   state = next;
   syncControls();
   saveState();
@@ -1380,6 +1614,7 @@ async function exportPatternWav() {
     }
 
     const rendered = await context.startRendering();
+    disconnectVoicePatchBuses(engine, output);
     const blob = encodeWav(rendered);
     const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
     const filename = `fluxbox-${timestamp}.wav`;
@@ -1407,6 +1642,7 @@ function bindRange(id, callback) {
 }
 
 buildSequencer();
+buildPatchVoiceSelect();
 syncControls();
 document.querySelector("#preset").addEventListener("change", (event) => applyPreset(event.currentTarget.value));
 document.querySelector("#accent-mode").addEventListener("click", (event) => {
@@ -1430,7 +1666,11 @@ document.querySelector("#share-wav").addEventListener("click", async () => {
 document.querySelectorAll(".pad-bank-button").forEach((button) => {
   button.addEventListener("click", () => {
     state.padBank = button.dataset.bank;
+    if (!PAD_BANKS[state.padBank].some((pad) => pad.voice === state.selectedVoice)) {
+      state.selectedVoice = PAD_BANKS[state.padBank][0].voice;
+    }
     renderPadBank();
+    syncPatchEditor();
     markCustom();
     saveState();
   });
@@ -1512,11 +1752,58 @@ document.querySelectorAll(".texture-button").forEach((button) => {
   });
 });
 
+const patchEditor = document.querySelector("#patch-editor");
+document.querySelector("#edit-patch").addEventListener("click", () => {
+  syncPatchEditor();
+  patchEditor.showModal();
+});
+document.querySelector("#close-patch").addEventListener("click", () => patchEditor.close());
+document.querySelector("#apply-patch").addEventListener("click", () => patchEditor.close());
+patchEditor.addEventListener("click", (event) => {
+  if (event.target === patchEditor) patchEditor.close();
+});
+document.querySelector("#patch-oscillator").addEventListener("change", (event) => {
+  setSoundPatch("oscillator", event.currentTarget.value);
+});
+document.querySelector("#patch-voice").addEventListener("change", (event) => {
+  selectSound(event.currentTarget.value, true);
+});
+document.querySelector("#patch-octave").addEventListener("change", (event) => {
+  setSoundPatch("octave", Number(event.currentTarget.value));
+});
+document.querySelector("#patch-filter").addEventListener("change", (event) => {
+  setSoundPatch("filterType", event.currentTarget.value);
+});
+document.querySelector("#patch-cutoff").addEventListener("input", (event) => {
+  const position = Number(event.currentTarget.value) / 1000;
+  setSoundPatch("cutoff", 20 * (1000 ** position));
+});
+document.querySelector("#patch-resonance").addEventListener("input", (event) => {
+  setSoundPatch("resonance", Number(event.currentTarget.value));
+});
+document.querySelector("#patch-decay").addEventListener("input", (event) => {
+  setSoundPatch("decay", Number(event.currentTarget.value));
+});
+document.querySelector("#patch-drive").addEventListener("input", (event) => {
+  setSoundPatch("drive", Number(event.currentTarget.value));
+});
+document.querySelector("#patch-volume").addEventListener("input", (event) => {
+  setSoundPatch("volume", Number(event.currentTarget.value));
+});
+document.querySelector("#reset-patch").addEventListener("click", () => {
+  state.soundPatches[state.selectedVoice] = { ...DEFAULT_SOUND_PATCH };
+  markCustom();
+  applyVoicePatch(state.selectedVoice);
+  syncPatchEditor();
+  saveState();
+});
+
 document.querySelectorAll(".live-pad").forEach((button) => {
   button.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     button.classList.add("firing");
     try {
+      selectSound(button.dataset.sound);
       playVoice(button.dataset.sound);
     } catch (error) {
       setStatus(`ERROR DE AUDIO · ${error.message}`, "error");
@@ -1530,6 +1817,7 @@ document.querySelectorAll(".live-pad").forEach((button) => {
     if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
       event.preventDefault();
       try {
+        selectSound(button.dataset.sound);
         playVoice(button.dataset.sound);
       } catch (error) {
         setStatus(`ERROR DE AUDIO · ${error.message}`, "error");

@@ -11,8 +11,8 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <title>FLUXBOX FB-2084 — Groove system</title>
-    <link rel="stylesheet" href="./styles.css?v=7">
-    <script type="module" src="./app.js?v=7"></script>
+    <link rel="stylesheet" href="./styles.css?v=10">
+    <script type="module" src="./app.js?v=10"></script>
   </head>
   <body>
     <main class="machine" aria-label="FLUXBOX FB-2084 groovebox">
@@ -122,9 +122,14 @@
         <section class="pads-panel panel" aria-label="Pads de interpretación">
           <div class="section-heading compact-heading">
             <div><p class="eyebrow">02 — INTERPRETACIÓN EN VIVO</p><h2>Pads</h2></div>
-            <button class="loop-toggle" id="loop-pad" type="button" aria-label="Alternar loop ácido de un compás" aria-pressed="false">
-            <i aria-hidden="true"></i><span>ACID LOOP</span><small id="loop-state">1 BAR · OFF</small>
-            </button>
+            <div class="pad-actions">
+              <button class="patch-edit-button" id="edit-patch" type="button" aria-haspopup="dialog">
+                <i aria-hidden="true"></i><span>EDITAR PATCH</span><strong id="selected-pad-name">KICK</strong>
+              </button>
+              <button class="loop-toggle" id="loop-pad" type="button" aria-label="Alternar loop ácido de un compás" aria-pressed="false">
+                <i aria-hidden="true"></i><span>ACID LOOP</span><small id="loop-state">1 BAR · OFF</small>
+              </button>
+            </div>
           </div>
           <div class="pad-bank-row">
             <span class="section-note">6 BANCOS · 48 VOCES SINTETIZADAS</span>
@@ -191,6 +196,79 @@
         <span>GUARDADO LOCAL · SIN RED / SIN SAMPLES</span>
         <span class="screw" aria-hidden="true"></span>
       </footer>
+
+      <dialog class="patch-editor" id="patch-editor" aria-labelledby="patch-editor-title">
+        <div class="patch-editor-shell">
+          <header class="patch-editor-header">
+            <div>
+              <p class="eyebrow">FLUXBOX FB-2084 · EDICIÓN DE VOZ</p>
+              <h2 id="patch-editor-title">PATCH <span id="patch-voice-name">KICK</span></h2>
+            </div>
+            <label class="patch-voice-picker" for="patch-voice">
+              <span class="control-name">SONIDO</span>
+              <select id="patch-voice"></select>
+            </label>
+            <button class="patch-close" id="close-patch" type="button" aria-label="Cerrar editor de patch">×</button>
+          </header>
+          <div class="patch-editor-content">
+            <div class="patch-editor-grid">
+              <label class="patch-control" for="patch-oscillator">
+                <span class="control-name">OSCILADOR</span>
+                <select id="patch-oscillator">
+                  <option value="original">ORIGINAL</option>
+                  <option value="sine">SENO</option>
+                  <option value="triangle">TRIÁNGULO</option>
+                  <option value="sawtooth">SIERRA</option>
+                  <option value="square">CUADRADA</option>
+                </select>
+              </label>
+              <label class="patch-control" for="patch-octave">
+                <span class="control-name">OCTAVA</span>
+                <select id="patch-octave">
+                  <option value="-2">−2 OCT</option>
+                  <option value="-1">−1 OCT</option>
+                  <option value="0">0 OCT</option>
+                  <option value="1">+1 OCT</option>
+                  <option value="2">+2 OCT</option>
+                </select>
+              </label>
+              <label class="patch-control" for="patch-filter">
+                <span class="control-name">FILTRO</span>
+                <select id="patch-filter">
+                  <option value="lowpass">PASO BAJO</option>
+                  <option value="highpass">PASO ALTO</option>
+                  <option value="bandpass">PASO BANDA</option>
+                </select>
+              </label>
+              <label class="patch-control" for="patch-cutoff">
+                <span class="control-name">CORTE <output id="patch-cutoff-value">20 kHz</output></span>
+                <input id="patch-cutoff" type="range" min="0" max="1000" value="1000">
+              </label>
+              <label class="patch-control" for="patch-resonance">
+                <span class="control-name">RESONANCIA <output id="patch-resonance-value">0.7</output></span>
+                <input id="patch-resonance" type="range" min="0.1" max="18" step="0.1" value="0.7">
+              </label>
+              <label class="patch-control" for="patch-decay">
+                <span class="control-name">DECAY <output id="patch-decay-value">100%</output></span>
+                <input id="patch-decay" type="range" min="25" max="200" value="100">
+              </label>
+              <label class="patch-control" for="patch-drive">
+                <span class="control-name">DRIVE <output id="patch-drive-value">0%</output></span>
+                <input id="patch-drive" type="range" min="0" max="100" value="0">
+              </label>
+              <label class="patch-control" for="patch-volume">
+                <span class="control-name">NIVEL <output id="patch-volume-value">100%</output></span>
+                <input id="patch-volume" type="range" min="0" max="150" value="100">
+              </label>
+            </div>
+            <p class="patch-editor-hint">EL PATCH SE COMPARTE ENTRE EL PAD Y TODAS LAS PISTAS QUE USEN ESTA VOZ. FILTRO, DRIVE, DECAY Y NIVEL TAMBIÉN PROCESAN EL RUIDO.</p>
+          </div>
+          <footer class="patch-editor-footer">
+            <button class="patch-reset-button" id="reset-patch" type="button">RESTAURAR</button>
+            <button class="patch-apply-button" id="apply-patch" type="button">LISTO</button>
+          </footer>
+        </div>
+      </dialog>
     </main>
   </body>
 </html>
