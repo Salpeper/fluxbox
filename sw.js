@@ -1,9 +1,9 @@
-const CACHE_NAME = "fluxbox-fb2084-v4";
+const CACHE_NAME = "fluxbox-fb2084-v5";
 const APP_ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./app.js",
+  "./styles.css?v=5",
+  "./app.js?v=5",
   "./manifest.webmanifest",
   "./icon.svg",
   "./icon-192.png",

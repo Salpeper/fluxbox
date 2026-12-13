@@ -905,7 +905,10 @@ function updateStepButton(button, trackIndex, step) {
 function renderPadBank() {
   const bank = PAD_BANKS[state.padBank] ? state.padBank : "core";
   state.padBank = bank;
-  document.querySelector("#pad-bank").value = bank;
+  document.querySelectorAll(".pad-bank-button").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.bank === bank));
+    button.classList.toggle("is-active", button.dataset.bank === bank);
+  });
   document.querySelectorAll(".live-pad").forEach((button, index) => {
     const pad = PAD_BANKS[bank][index];
     button.dataset.sound = pad.voice;
@@ -1148,11 +1151,13 @@ document.querySelector("#share-wav").addEventListener("click", async () => {
     }
   }
 });
-document.querySelector("#pad-bank").addEventListener("change", (event) => {
-  state.padBank = event.currentTarget.value;
-  renderPadBank();
-  markCustom();
-  saveState();
+document.querySelectorAll(".pad-bank-button").forEach((button) => {
+  button.addEventListener("click", () => {
+    state.padBank = button.dataset.bank;
+    renderPadBank();
+    markCustom();
+    saveState();
+  });
 });
 document.querySelector("#play-toggle").addEventListener("click", startTransport);
 document.querySelector("#stop").addEventListener("click", stopTransport);
@@ -1276,7 +1281,7 @@ loopPad.addEventListener("keydown", (event) => {
 document.querySelector("#stop").addEventListener("click", () => loopPad.classList.remove("firing"));
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  navigator.serviceWorker.register("./sw.js").catch((error) => {
+  navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).catch((error) => {
     setStatus("APP LISTA · INSTALACIÓN OFFLINE NO DISPONIBLE", "error");
     console.error("No se pudo registrar el service worker:", error);
   });
