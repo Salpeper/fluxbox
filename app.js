@@ -22,6 +22,9 @@ const SCALE_NAMES = {
   phrygian: "FRIGIO",
 };
 const NOTE_TRACK_IDS = new Set(["bass", "stab"]);
+const MIN_BPM = 40;
+const MAX_BPM = 240;
+const HISTORY_LIMIT = 50;
 const LOOKAHEAD_SECONDS = 0.12;
 const SCHEDULER_INTERVAL_MS = 25;
 
@@ -264,6 +267,11 @@ let playing = false;
 let accentMode = false;
 let loopActive = false;
 let runBus = null;
+let soloTrack = null;
+let trackClipboard = null;
+let tapTimes = [];
+const undoStack = [];
+const redoStack = [];
 const visualEvents = [];
 
 function clamp(value, min, max) {
@@ -357,7 +365,7 @@ function restoreState() {
       || patternLength !== saved.accents?.[0]?.length
       || !STEP_LENGTHS.includes(storedStepCount) || (patternLength !== MAX_STEP_COUNT && patternLength !== storedStepCount)
       || (saved.notes !== undefined && !validNoteMatrix(saved.notes))
-      || !Array.isArray(saved.mutes) || saved.mutes.length !== TRACKS.length
+      || (saved.mutes !== undefined && (!Array.isArray(saved.mutes) || saved.mutes.length !== TRACKS.length))
       || typeof saved.master !== "object" || typeof saved.effects !== "object" || typeof saved.noise !== "object") {
       throw new Error("El estado guardado no coincide con FLUXBOX v1.");
     }
@@ -365,12 +373,12 @@ function restoreState() {
     const restored = presetState(PRESETS[saved.preset] ? saved.preset : "discoteque");
     restored.preset = PRESETS[saved.preset] ? saved.preset : "custom";
     restored.stepCount = storedStepCount;
-    restored.bpm = clamp(Number(saved.bpm) || restored.bpm, 60, 180);
+    restored.bpm = clamp(Number(saved.bpm) || restored.bpm, MIN_BPM, MAX_BPM);
     restored.swing = clamp(Number(saved.swing) || 0, 0, 60);
     restored.pattern = expandMatrix(saved.pattern);
     restored.accents = expandMatrix(saved.accents);
     restored.notes = saved.notes ? saved.notes.map((row) => [...row]) : makeNotes();
-    restored.mutes = saved.mutes.map(Boolean);
+    restored.mutes = TRACKS.map(() => false);
     restored.key = Number.isInteger(saved.key) && saved.key >= 0 && saved.key < KEY_NAMES.length
       ? saved.key
       : DEFAULT_KEY;
@@ -447,11 +455,35 @@ function noteName(trackIndex, noteIndex) {
   return `${KEY_NAMES[pitchClass]}${Math.floor(midiNote / 12) - 1}`;
 }
 
+function isTrackMuted(trackIndex) {
+  return state.mutes[trackIndex] || (soloTrack !== null && soloTrack !== trackIndex);
+}
+
+function syncTrackAudibilityUi() {
+  TRACKS.forEach((_, trackIndex) => {
+    const name = trackSoundName(trackIndex);
+    const mute = document.querySelector(`[data-mute-track="${trackIndex}"]`);
+    const solo = document.querySelector(`[data-solo-track="${trackIndex}"]`);
+    const row = document.querySelector(`.track-row[data-track="${trackIndex}"]`);
+    if (!mute || !solo || !row) return;
+    mute.setAttribute("aria-label", `Silenciar pista ${name}`);
+    mute.setAttribute("aria-pressed", String(state.mutes[trackIndex]));
+    mute.classList.toggle("muted", state.mutes[trackIndex]);
+    solo.setAttribute("aria-label", `${soloTrack === trackIndex ? "Dejar de aislar" : "Escuchar solo"} pista ${name}`);
+    solo.setAttribute("aria-pressed", String(soloTrack === trackIndex));
+    solo.classList.toggle("soloed", soloTrack === trackIndex);
+    row.classList.toggle("is-muted", isTrackMuted(trackIndex));
+    row.classList.toggle("is-solo", soloTrack === trackIndex);
+  });
+}
+
 function saveState() {
   window.clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      const savedState = { ...state };
+      delete savedState.mutes;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedState));
     } catch (error) {
       setStatus("ERROR AL GUARDAR EN ESTE DISPOSITIVO", "error");
       console.error("No se pudo guardar el proyecto en localStorage:", error);
@@ -462,6 +494,103 @@ function saveState() {
 function markCustom() {
   state.preset = "custom";
   document.querySelector("#preset").value = "custom";
+}
+
+function captureSequenceSnapshot() {
+  return {
+    stepCount: state.stepCount,
+    pattern: state.pattern.map((row) => [...row]),
+    accents: state.accents.map((row) => [...row]),
+    notes: state.notes.map((row) => [...row]),
+    trackVoices: [...state.trackVoices],
+    key: state.key,
+    scale: state.scale,
+  };
+}
+
+function updateHistoryButtons() {
+  document.querySelector("#undo").disabled = undoStack.length === 0;
+  document.querySelector("#redo").disabled = redoStack.length === 0;
+  document.querySelector("#duplicate-pattern").disabled = state.stepCount >= MAX_STEP_COUNT;
+}
+
+function pushSequenceUndo() {
+  undoStack.push(captureSequenceSnapshot());
+  if (undoStack.length > HISTORY_LIMIT) undoStack.shift();
+  redoStack.length = 0;
+  updateHistoryButtons();
+}
+
+function restoreSequenceSnapshot(snapshot) {
+  state.stepCount = snapshot.stepCount;
+  state.pattern = snapshot.pattern.map((row) => [...row]);
+  state.accents = snapshot.accents.map((row) => [...row]);
+  state.notes = snapshot.notes.map((row) => [...row]);
+  state.trackVoices = [...snapshot.trackVoices];
+  state.key = snapshot.key;
+  state.scale = snapshot.scale;
+  currentStep %= state.stepCount;
+  visualEvents.length = 0;
+  renderedPlayhead = -1;
+  buildSequencer();
+  syncControls();
+  markCustom();
+  saveState();
+}
+
+function undoSequenceEdit() {
+  if (!undoStack.length) return;
+  redoStack.push(captureSequenceSnapshot());
+  restoreSequenceSnapshot(undoStack.pop());
+  updateHistoryButtons();
+  setStatus("ÚLTIMO CAMBIO DESHECHO");
+}
+
+function redoSequenceEdit() {
+  if (!redoStack.length) return;
+  undoStack.push(captureSequenceSnapshot());
+  restoreSequenceSnapshot(redoStack.pop());
+  updateHistoryButtons();
+  setStatus("CAMBIO REHECHO");
+}
+
+function updateTrackUtilityTargets() {
+  const select = document.querySelector("#track-utility-target");
+  if (!select) return;
+  const selected = select.value;
+  select.replaceChildren(...TRACKS.map((_, trackIndex) => {
+    const option = document.createElement("option");
+    option.value = String(trackIndex);
+    option.textContent = trackSoundName(trackIndex);
+    return option;
+  }));
+  select.value = String(TRACKS.some((_, index) => String(index) === selected) ? selected : 0);
+}
+
+function setBpm(value) {
+  if (!Number.isFinite(value)) return;
+  state.bpm = clamp(Math.round(value), MIN_BPM, MAX_BPM);
+  document.querySelector("#bpm").value = String(state.bpm);
+  document.querySelector("#bpm-number").value = String(state.bpm);
+  markCustom();
+  applyEngineState();
+  saveState();
+}
+
+function tapTempo() {
+  const now = performance.now();
+  const previous = tapTimes[tapTimes.length - 1];
+  if (!tapTimes.length || now - previous > 1500 || now - previous < 250) {
+    tapTimes = [now];
+    setStatus("TAP TEMPO · SIGUE MARCANDO");
+    return;
+  }
+  tapTimes.push(now);
+  if (tapTimes.length > 5) tapTimes.shift();
+  const intervals = tapTimes.slice(1).map((time, index) => time - tapTimes[index]);
+  const average = intervals.reduce((sum, interval) => sum + interval, 0) / intervals.length;
+  setBpm(60000 / average);
+  setStatus(`TAP TEMPO · ${state.bpm} BPM`);
 }
 
 function makeDriveCurve(amount) {
@@ -1285,7 +1414,7 @@ function scheduleLookahead() {
 
     if (playing) {
       TRACKS.forEach((track, trackIndex) => {
-        if (state.mutes[trackIndex] || !state.pattern[trackIndex][step]) return;
+        if (isTrackMuted(trackIndex) || !state.pattern[trackIndex][step]) return;
         const velocity = state.accents[trackIndex][step] ? 1.28 : 1;
         synthesizeVoice(audio, state.trackVoices[trackIndex], {
           when: eventTime,
@@ -1465,7 +1594,7 @@ function buildSequencer() {
   heading.className = "step-header";
   heading.setAttribute("role", "row");
   heading.setAttribute("aria-rowindex", "1");
-  heading.innerHTML = '<div class="step-header-label">PISTA / MUTE</div><div class="step-header-voice">SONIDO</div>';
+  heading.innerHTML = '<div class="step-header-label">PISTA / M / S</div><div class="step-header-voice">SONIDO</div>';
   heading.querySelector(".step-header-label").setAttribute("role", "columnheader");
   heading.querySelector(".step-header-label").setAttribute("aria-colindex", "1");
   heading.querySelector(".step-header-voice").setAttribute("role", "columnheader");
@@ -1487,6 +1616,7 @@ function buildSequencer() {
   TRACKS.forEach((track, trackIndex) => {
     const row = document.createElement("div");
     row.className = "track-row";
+    row.dataset.track = String(trackIndex);
     if (NOTE_TRACK_IDS.has(track.id)) row.classList.add("has-note-row");
     row.setAttribute("role", "row");
     row.setAttribute("aria-rowindex", String(trackIndex + 2));
@@ -1501,18 +1631,29 @@ function buildSequencer() {
     const mute = document.createElement("button");
     mute.type = "button";
     mute.className = "mute-button";
+    mute.dataset.muteTrack = String(trackIndex);
     mute.textContent = "M";
     mute.setAttribute("aria-label", `Silenciar pista ${name.textContent}`);
     mute.setAttribute("aria-pressed", String(state.mutes[trackIndex]));
     mute.addEventListener("click", () => {
       state.mutes[trackIndex] = !state.mutes[trackIndex];
-      mute.setAttribute("aria-pressed", String(state.mutes[trackIndex]));
-      mute.classList.toggle("muted", state.mutes[trackIndex]);
-      markCustom();
-      saveState();
+      syncTrackAudibilityUi();
+      setStatus(`${state.mutes[trackIndex] ? "MUTE" : "UNMUTE"} · ${trackSoundName(trackIndex)}`);
     });
     mute.classList.toggle("muted", state.mutes[trackIndex]);
-    control.append(name, mute);
+    const solo = document.createElement("button");
+    solo.type = "button";
+    solo.className = "solo-button";
+    solo.dataset.soloTrack = String(trackIndex);
+    solo.textContent = "S";
+    solo.setAttribute("aria-label", `Escuchar solo pista ${name.textContent}`);
+    solo.setAttribute("aria-pressed", "false");
+    solo.addEventListener("click", () => {
+      soloTrack = soloTrack === trackIndex ? null : trackIndex;
+      syncTrackAudibilityUi();
+      setStatus(soloTrack === trackIndex ? `SOLO · ${trackSoundName(trackIndex)}` : "SOLO DESACTIVADO");
+    });
+    control.append(name, mute, solo);
 
     const voiceCell = document.createElement("div");
     voiceCell.className = "track-voice-cell";
@@ -1536,6 +1677,7 @@ function buildSequencer() {
     voiceSelect.value = state.trackVoices[trackIndex];
     voiceCell.append(voiceSelect);
     voiceSelect.addEventListener("change", () => {
+      pushSequenceUndo();
       state.trackVoices[trackIndex] = voiceSelect.value;
       name.textContent = trackSoundName(trackIndex);
       name.title = name.textContent;
@@ -1547,6 +1689,8 @@ function buildSequencer() {
       document.querySelectorAll(`.track-note-select[data-track="${trackIndex}"]`).forEach((select) => {
         syncNoteSelect(select, trackIndex, Number(select.dataset.step));
       });
+      syncTrackAudibilityUi();
+      updateTrackUtilityTargets();
       markCustom();
       saveState();
     });
@@ -1599,6 +1743,7 @@ function buildSequencer() {
         select.tabIndex = step === 0 ? 0 : -1;
         syncNoteSelect(select, trackIndex, step);
         select.addEventListener("change", () => {
+          pushSequenceUndo();
           state.notes[trackIndex][step] = Number(select.value);
           markCustom();
           saveState();
@@ -1619,9 +1764,12 @@ function buildSequencer() {
     root.append(row);
   });
   syncNoteControls();
+  syncTrackAudibilityUi();
+  updateTrackUtilityTargets();
 }
 
 function toggleStep(trackIndex, step, button) {
+  pushSequenceUndo();
   const target = accentMode ? state.accents : state.pattern;
   target[trackIndex][step] = !target[trackIndex][step];
   updateStepButton(button, trackIndex, step);
@@ -1636,6 +1784,77 @@ function updateStepButton(button, trackIndex, step) {
   button.setAttribute("aria-label", `${trackSoundName(trackIndex)}, paso ${step + 1}${state.pattern[trackIndex][step] ? ", activo" : ", inactivo"}${state.accents[trackIndex][step] ? ", acento" : ""}`);
 }
 
+function applyTrackUtility() {
+  const trackIndex = Number(document.querySelector("#track-utility-target").value);
+  const action = document.querySelector("#track-utility-action").value;
+  if (!Number.isInteger(trackIndex) || trackIndex < 0 || trackIndex >= TRACKS.length) return;
+
+  if (action === "copy") {
+    trackClipboard = {
+      pattern: [...state.pattern[trackIndex]],
+      accents: [...state.accents[trackIndex]],
+      notes: [...state.notes[trackIndex]],
+    };
+    setStatus(`COPIADA · ${trackSoundName(trackIndex)}`);
+    return;
+  }
+  if (action === "paste" && !trackClipboard) {
+    setStatus("COPIA UNA PISTA ANTES DE PEGAR", "error");
+    return;
+  }
+
+  pushSequenceUndo();
+  if (action === "clear") {
+    state.pattern[trackIndex].fill(false);
+    state.accents[trackIndex].fill(false);
+    state.notes[trackIndex].fill(0);
+  } else if (action === "paste") {
+    state.pattern[trackIndex] = [...trackClipboard.pattern];
+    state.accents[trackIndex] = [...trackClipboard.accents];
+    state.notes[trackIndex] = [...trackClipboard.notes];
+  } else if (action === "shift-left" || action === "shift-right") {
+    // Circular shifting keeps the step sequence continuous at the pattern boundary.
+    [state.pattern[trackIndex], state.accents[trackIndex], state.notes[trackIndex]].forEach((row) => {
+      const activeSteps = row.slice(0, state.stepCount);
+      const shifted = action === "shift-left"
+        ? [...activeSteps.slice(1), activeSteps[0]]
+        : [activeSteps[activeSteps.length - 1], ...activeSteps.slice(0, -1)];
+      row.splice(0, state.stepCount, ...shifted);
+    });
+  }
+  for (let step = 0; step < state.stepCount; step += 1) {
+    updateStepButton(stepButtons[trackIndex * state.stepCount + step], trackIndex, step);
+  }
+  document.querySelectorAll(`.track-note-select[data-track="${trackIndex}"]`).forEach((select) => {
+    syncNoteSelect(select, trackIndex, Number(select.dataset.step));
+  });
+  markCustom();
+  saveState();
+  setStatus(`PISTA ACTUALIZADA · ${trackSoundName(trackIndex)}`);
+}
+
+function duplicatePattern() {
+  if (state.stepCount >= MAX_STEP_COUNT) return;
+  pushSequenceUndo();
+  const previousLength = state.stepCount;
+  for (const matrix of [state.pattern, state.accents, state.notes]) {
+    matrix.forEach((row) => {
+      for (let step = 0; step < previousLength; step += 1) {
+        row[previousLength + step] = row[step];
+      }
+    });
+  }
+  state.stepCount = previousLength * 2;
+  currentStep %= state.stepCount;
+  visualEvents.length = 0;
+  renderedPlayhead = -1;
+  buildSequencer();
+  syncControls();
+  markCustom();
+  saveState();
+  setStatus(`PATRÓN DUPLICADO · ${state.stepCount} PASOS`);
+}
+
 function randomizePattern() {
   const probabilities = {
     kick: (step) => [0, 8].includes(step % 16) ? 0.94 : [4, 12].includes(step % 16) ? 0.82 : 0.035,
@@ -1647,6 +1866,7 @@ function randomizePattern() {
     stab: (step) => [2, 6, 10, 14].includes(step % 16) ? 0.36 : 0.025,
     fx: (step) => step % 16 === 15 ? 0.4 : 0.012,
   };
+  pushSequenceUndo();
   state.pattern = TRACKS.map((track) => Array.from({ length: MAX_STEP_COUNT }, (_, step) =>
     step < state.stepCount && Math.random() < probabilities[track.id](step)));
   state.accents = TRACKS.map((track, trackIndex) => Array.from({ length: MAX_STEP_COUNT }, (_, step) =>
@@ -1660,6 +1880,7 @@ function randomizePattern() {
 function setStepCount(value) {
   const stepCount = Number(value);
   if (!STEP_LENGTHS.includes(stepCount) || stepCount === state.stepCount) return;
+  pushSequenceUndo();
   state.stepCount = stepCount;
   currentStep %= stepCount;
   visualEvents.length = 0;
@@ -1819,7 +2040,7 @@ function syncControls() {
   document.querySelector("#key").value = String(state.key);
   document.querySelector("#scale").value = state.scale;
   document.querySelector("#bpm").value = String(state.bpm);
-  document.querySelector("#bpm-value").textContent = String(state.bpm);
+  document.querySelector("#bpm-number").value = String(state.bpm);
   document.querySelector("#swing").value = String(state.swing);
   document.querySelector("#swing-value").textContent = String(state.swing);
   const cutoffPosition = Math.round(1000 * Math.log(state.master.cutoff / 200) / Math.log(18000 / 200));
@@ -1853,10 +2074,10 @@ function syncControls() {
     for (let step = 0; step < state.stepCount; step += 1) {
       updateStepButton(stepButtons[trackIndex * state.stepCount + step], trackIndex, step);
     }
-    const mute = document.querySelectorAll(".mute-button")[trackIndex];
-    mute.classList.toggle("muted", state.mutes[trackIndex]);
-    mute.setAttribute("aria-pressed", String(state.mutes[trackIndex]));
   });
+  syncTrackAudibilityUi();
+  updateTrackUtilityTargets();
+  updateHistoryButtons();
   applyEngineState();
 }
 
@@ -1865,6 +2086,9 @@ function applyPreset(name) {
   const next = presetState(name);
   next.soundPatches = state.soundPatches;
   state = next;
+  soloTrack = null;
+  undoStack.length = 0;
+  redoStack.length = 0;
   currentStep %= state.stepCount;
   visualEvents.length = 0;
   renderedPlayhead = -1;
@@ -1997,7 +2221,7 @@ async function exportPatternWav() {
     for (let step = 0; step < state.stepCount; step += 1) {
       const when = 0.025 + step * stepDuration + (step % 2 ? stepDuration * state.swing / 100 : 0);
       TRACKS.forEach((track, trackIndex) => {
-        if (state.mutes[trackIndex] || !state.pattern[trackIndex][step]) return;
+        if (isTrackMuted(trackIndex) || !state.pattern[trackIndex][step]) return;
         synthesizeVoice(engine, state.trackVoices[trackIndex], {
           when,
           velocity: state.accents[trackIndex][step] ? 1.28 : 1,
@@ -2041,6 +2265,24 @@ buildSequencer();
 buildPatchVoiceSelect();
 syncControls();
 document.querySelector("#preset").addEventListener("change", (event) => applyPreset(event.currentTarget.value));
+document.querySelector("#undo").addEventListener("click", undoSequenceEdit);
+document.querySelector("#redo").addEventListener("click", redoSequenceEdit);
+document.addEventListener("keydown", (event) => {
+  if ((!event.ctrlKey && !event.metaKey) || (event.target instanceof Element
+    && event.target.closest("input, select, textarea, [contenteditable='true']"))) return;
+  const key = event.key.toLowerCase();
+  if (key === "z") {
+    event.preventDefault();
+    if (event.shiftKey) redoSequenceEdit();
+    else undoSequenceEdit();
+  } else if (key === "y") {
+    event.preventDefault();
+    redoSequenceEdit();
+  }
+});
+document.querySelector("#tap-tempo").addEventListener("click", tapTempo);
+document.querySelector("#apply-track-utility").addEventListener("click", applyTrackUtility);
+document.querySelector("#duplicate-pattern").addEventListener("click", duplicatePattern);
 document.querySelector("#accent-mode").addEventListener("click", (event) => {
   accentMode = !accentMode;
   event.currentTarget.setAttribute("aria-pressed", String(accentMode));
@@ -2075,12 +2317,14 @@ document.querySelector("#play-toggle").addEventListener("click", startTransport)
 document.querySelector("#stop").addEventListener("click", stopTransport);
 document.querySelector("#step-count").addEventListener("change", (event) => setStepCount(event.currentTarget.value));
 document.querySelector("#key").addEventListener("change", (event) => {
+  pushSequenceUndo();
   state.key = Number(event.currentTarget.value);
   syncNoteControls();
   markCustom();
   saveState();
 });
 document.querySelector("#scale").addEventListener("change", (event) => {
+  pushSequenceUndo();
   state.scale = event.currentTarget.value;
   syncNoteControls();
   markCustom();
@@ -2088,19 +2332,24 @@ document.querySelector("#scale").addEventListener("change", (event) => {
 });
 document.querySelector("#randomize-pattern").addEventListener("click", randomizePattern);
 document.querySelector("#clear-pattern").addEventListener("click", () => {
+  pushSequenceUndo();
   state.pattern = TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false));
   state.accents = TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false));
+  state.notes = makeNotes();
   stepButtons.forEach((button) => updateStepButton(button, Number(button.dataset.track), Number(button.dataset.step)));
+  syncNoteControls();
   markCustom();
   saveState();
 });
 
-bindRange("#bpm", (value) => {
-  state.bpm = value;
-  document.querySelector("#bpm-value").textContent = String(value);
-  markCustom();
-  applyEngineState();
-  saveState();
+bindRange("#bpm", setBpm);
+document.querySelector("#bpm-number").addEventListener("change", (event) => {
+  const input = event.currentTarget;
+  if (input.value === "") {
+    input.value = String(state.bpm);
+    return;
+  }
+  setBpm(Number(input.value));
 });
 bindRange("#swing", (value) => {
   state.swing = value;

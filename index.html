@@ -11,8 +11,8 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <title>FLUXBOX FB-2084 — Groove system</title>
-    <link rel="stylesheet" href="./styles.css?v=14">
-    <script type="module" src="./app.js?v=14"></script>
+    <link rel="stylesheet" href="./styles.css?v=15">
+    <script type="module" src="./app.js?v=15"></script>
   </head>
   <body>
     <main class="machine" aria-label="FLUXBOX FB-2084 groovebox">
@@ -57,11 +57,12 @@
             <button class="transport-button stop-button" id="stop" type="button" aria-label="Detener transporte">
               <span aria-hidden="true">■</span><span>STOP</span>
             </button>
-            <label class="transport-dial bpm-control" for="bpm">
-              <span class="control-name">TEMPO</span>
-              <span class="led-readout"><span id="bpm-value">118</span><small>BPM</small></span>
-              <input id="bpm" type="range" min="60" max="180" value="118" step="1" aria-label="Tempo, pulsos por minuto">
-            </label>
+            <div class="transport-dial bpm-control">
+              <label class="control-name" for="bpm">TEMPO</label>
+              <label class="led-readout" for="bpm-number"><input id="bpm-number" type="number" min="40" max="240" value="118" step="1" inputmode="numeric" aria-label="Introducir tempo en BPM"><small>BPM</small></label>
+              <input id="bpm" type="range" min="40" max="240" value="118" step="1" aria-label="Tempo, pulsos por minuto">
+            </div>
+            <button class="utility-button tap-tempo" id="tap-tempo" type="button" aria-label="Marcar tempo tocando varias veces"><span>TAP</span><small>TEMPO</small></button>
             <label class="transport-dial swing-control" for="swing">
               <span class="control-name">SWING</span>
               <span class="led-readout"><span id="swing-value">12</span><small>%</small></span>
@@ -144,6 +145,24 @@
                   <option value="phrygian">FRIGIO</option>
                 </select>
             </label>
+            <div class="sequence-history" role="group" aria-label="Deshacer y rehacer">
+              <button class="utility-button" id="undo" type="button" aria-label="Deshacer" disabled>UNDO</button>
+              <button class="utility-button" id="redo" type="button" aria-label="Rehacer" disabled>REDO</button>
+            </div>
+            <label class="step-length-control" for="track-utility-target"><span>PISTA</span>
+              <select id="track-utility-target" aria-label="Pista para la utilidad"></select>
+            </label>
+            <label class="step-length-control" for="track-utility-action"><span>ACCIÓN</span>
+              <select id="track-utility-action" aria-label="Utilidad para la pista">
+                <option value="clear">LIMPIAR</option>
+                <option value="copy">COPIAR</option>
+                <option value="paste">PEGAR</option>
+                <option value="shift-left">MOVER ←</option>
+                <option value="shift-right">MOVER →</option>
+              </select>
+            </label>
+            <button class="utility-button" id="apply-track-utility" type="button" aria-label="Aplicar utilidad de pista">APLICAR</button>
+            <button class="utility-button" id="duplicate-pattern" type="button" aria-label="Duplicar el patrón en el siguiente bloque">×2 PATRÓN</button>
             <div class="sequence-legend"><span><i class="legend-on"></i>ACTIVO</span><span><i class="legend-accent"></i>ACENTO</span></div>
             <button class="randomize-button" id="randomize-pattern" type="button">ALEATORIO</button>
             <button class="accent-mode" id="accent-mode" type="button" aria-pressed="false">EDITAR ACENTOS</button>
