@@ -323,9 +323,11 @@ input[type="range"] {
 .step-number { text-align: center; font: 7px "Consolas", monospace; color: #677579; }
 .step-number.beat-start { color: #c1ccce; }
 .track-row { min-height: 48px; border-top: 1px solid #ffffff08; }
+.track-row.has-note-row { grid-template-rows: 48px 44px; }
 .track-control { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 5px; padding: 0 2px 0 5px; }
+.track-voice-cell { min-width: 0; }
 .track-voice {
-  width: 114px;
+  width: 100%;
   min-width: 0;
   min-height: 44px;
   padding: 0 5px;
@@ -347,6 +349,24 @@ input[type="range"] {
 .track-name.cyan { color: var(--cyan); }
 .track-name.violet { color: var(--violet); }
 .track-name.coral { color: var(--coral); }
+.track-note-label { grid-column: 1 / 3; grid-row: 2; padding-left: 5px; color: #8d9b9f; font: 700 7px "Consolas", monospace; letter-spacing: .08em; }
+.track-note-grid { grid-column: 3; grid-row: 2; }
+.track-note-cell { min-width: 0; }
+.track-note-select {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 2px;
+  border: 1px solid #3c494d;
+  border-radius: 3px;
+  color: var(--cyan);
+  background: linear-gradient(155deg, #293235, #171d1f);
+  font: 700 7px "Consolas", "SFMono-Regular", monospace;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.track-note-select:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 .mute-button {
   width: 44px;
   height: 44px;
@@ -666,6 +686,8 @@ input[type="range"] {
 
 @media (pointer: coarse) {
   .track-voice { font-size: 16px; letter-spacing: 0; }
+  .track-note-select { font-size: 16px; }
+  .step-length-control select { font-size: 16px; }
   .patch-control select { font-size: 16px; }
   .patch-voice-picker select { font-size: 16px; }
 }

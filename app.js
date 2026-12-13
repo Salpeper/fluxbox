@@ -2,6 +2,26 @@ const STORAGE_KEY = "fluxbox-fb2084-v1";
 const DEFAULT_STEP_COUNT = 16;
 const MAX_STEP_COUNT = 64;
 const STEP_LENGTHS = [16, 32, 64];
+const NOTE_INDEX_MIN = -7;
+const NOTE_INDEX_MAX = 6;
+const DEFAULT_KEY = 9;
+const DEFAULT_SCALE = "minor";
+const KEY_NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
+const SCALE_INTERVALS = {
+  major: [0, 2, 4, 5, 7, 9, 11],
+  minor: [0, 2, 3, 5, 7, 8, 10],
+  dorian: [0, 2, 3, 5, 7, 9, 10],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10],
+  phrygian: [0, 1, 3, 5, 7, 8, 10],
+};
+const SCALE_NAMES = {
+  major: "MAYOR",
+  minor: "MENOR",
+  dorian: "DÓRICO",
+  mixolydian: "MIXOLIDIO",
+  phrygian: "FRIGIO",
+};
+const NOTE_TRACK_IDS = new Set(["bass", "stab"]);
 const LOOKAHEAD_SECONDS = 0.12;
 const SCHEDULER_INTERVAL_MS = 25;
 
@@ -250,6 +270,10 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
+function makeNotes() {
+  return TRACKS.map(() => Array(MAX_STEP_COUNT).fill(0));
+}
+
 function normalizeSoundPatch(value) {
   const patch = value && typeof value === "object" ? value : {};
   const numberOr = (key, fallback, min, max) => {
@@ -288,10 +312,13 @@ function presetState(presetName = "discoteque") {
     swing: preset.swing,
     pattern: makePattern(preset.steps),
     accents: TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false)),
+    notes: makeNotes(),
     mutes: TRACKS.map(() => false),
     trackVoices: TRACKS.map((track) => track.voice),
     soundPatches: createSoundPatches(),
     selectedVoice: PAD_BANKS.core[0].voice,
+    key: DEFAULT_KEY,
+    scale: DEFAULT_SCALE,
     master: { ...preset.master },
     effects: { ...preset.effects },
     noise: { level: preset.noise.level, textures: { ...preset.noise.textures } },
@@ -305,6 +332,14 @@ function validMatrix(matrix) {
     && matrix.length === TRACKS.length
     && STEP_LENGTHS.includes(length)
     && matrix.every((row) => Array.isArray(row) && row.length === length && row.every((cell) => typeof cell === "boolean"));
+}
+
+function validNoteMatrix(matrix) {
+  return Array.isArray(matrix)
+    && matrix.length === TRACKS.length
+    && matrix.every((row) => Array.isArray(row)
+      && row.length === MAX_STEP_COUNT
+      && row.every((note) => Number.isInteger(note) && note >= NOTE_INDEX_MIN && note <= NOTE_INDEX_MAX));
 }
 
 function expandMatrix(matrix) {
@@ -321,6 +356,7 @@ function restoreState() {
     if (!saved || saved.schema !== 1 || !validMatrix(saved.pattern) || !validMatrix(saved.accents)
       || patternLength !== saved.accents?.[0]?.length
       || !STEP_LENGTHS.includes(storedStepCount) || (patternLength !== MAX_STEP_COUNT && patternLength !== storedStepCount)
+      || (saved.notes !== undefined && !validNoteMatrix(saved.notes))
       || !Array.isArray(saved.mutes) || saved.mutes.length !== TRACKS.length
       || typeof saved.master !== "object" || typeof saved.effects !== "object" || typeof saved.noise !== "object") {
       throw new Error("El estado guardado no coincide con FLUXBOX v1.");
@@ -333,7 +369,14 @@ function restoreState() {
     restored.swing = clamp(Number(saved.swing) || 0, 0, 60);
     restored.pattern = expandMatrix(saved.pattern);
     restored.accents = expandMatrix(saved.accents);
+    restored.notes = saved.notes ? saved.notes.map((row) => [...row]) : makeNotes();
     restored.mutes = saved.mutes.map(Boolean);
+    restored.key = Number.isInteger(saved.key) && saved.key >= 0 && saved.key < KEY_NAMES.length
+      ? saved.key
+      : DEFAULT_KEY;
+    restored.scale = Object.prototype.hasOwnProperty.call(SCALE_INTERVALS, saved.scale)
+      ? saved.scale
+      : DEFAULT_SCALE;
     const savedVoices = Array.isArray(saved.trackVoices) ? saved.trackVoices : [];
     restored.trackVoices = TRACKS.map((track, index) =>
       typeof savedVoices[index] === "string" && AVAILABLE_VOICES.has(savedVoices[index])
@@ -380,6 +423,28 @@ function setStatus(message, kind = "ready") {
   audioStatus.textContent = message;
   audioLight.classList.toggle("error", kind === "error");
   audioLight.classList.toggle("ready", kind === "ready");
+}
+
+function noteSemitoneOffset(trackIndex, step) {
+  const track = TRACKS[trackIndex];
+  if (!NOTE_TRACK_IDS.has(track.id)) return 0;
+  const noteIndex = state.notes[trackIndex][step];
+  const degree = ((noteIndex % 7) + 7) % 7;
+  const octave = Math.floor(noteIndex / 7);
+  const keyDelta = (state.key - DEFAULT_KEY + 12) % 12;
+  const rootShift = keyDelta > 6 ? keyDelta - 12 : keyDelta;
+  return rootShift + SCALE_INTERVALS[state.scale][degree] + octave * 12;
+}
+
+function noteName(trackIndex, noteIndex) {
+  const baseMidi = TRACKS[trackIndex].id === "bass" ? 33 : 57;
+  const degree = ((noteIndex % 7) + 7) % 7;
+  const octave = Math.floor(noteIndex / 7);
+  const keyDelta = (state.key - DEFAULT_KEY + 12) % 12;
+  const rootShift = keyDelta > 6 ? keyDelta - 12 : keyDelta;
+  const midiNote = baseMidi + rootShift + SCALE_INTERVALS[state.scale][degree] + octave * 12;
+  const pitchClass = ((midiNote % 12) + 12) % 12;
+  return `${KEY_NAMES[pitchClass]}${Math.floor(midiNote / 12) - 1}`;
 }
 
 function saveState() {
@@ -597,6 +662,12 @@ function patchFrequency(engine, frequency) {
   return clamp(tuned, 20, engine.context.sampleRate / 2);
 }
 
+function patchNoteFrequency(engine, frequency) {
+  const semitones = engine.currentPitchOffset || 0;
+  const tuned = frequency * (2 ** (soundPatch(engine).octave + semitones / 12));
+  return clamp(tuned, 20, engine.context.sampleRate / 2);
+}
+
 function patchDuration(engine, duration) {
   return duration * soundPatch(engine).decay / 100;
 }
@@ -615,8 +686,8 @@ function tone(engine, {
   const oscillator = context.createOscillator();
   const gain = context.createGain();
   oscillator.type = patchOscillator(engine, type);
-  oscillator.frequency.setValueAtTime(patchFrequency(engine, frequency), start);
-  if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(patchFrequency(engine, endFrequency), start + duration);
+  oscillator.frequency.setValueAtTime(patchNoteFrequency(engine, frequency), start);
+  if (endFrequency) oscillator.frequency.exponentialRampToValueAtTime(patchNoteFrequency(engine, endFrequency), start + duration);
   oscillator.detune.value = detune;
   envelope(gain.gain, start, level * velocity, 0.0001, attack, duration);
   oscillator.connect(gain);
@@ -683,7 +754,7 @@ function playFilteredStack(engine, {
   const oscillators = frequencies.map((frequency, index) => {
     const oscillator = context.createOscillator();
     oscillator.type = patchOscillator(engine, oscillatorType);
-    oscillator.frequency.setValueAtTime(patchFrequency(engine, frequency), start);
+    oscillator.frequency.setValueAtTime(patchNoteFrequency(engine, frequency), start);
     oscillator.detune.value = index % 2 === 0 ? -detune : detune;
     oscillator.connect(filter);
     oscillator.start(start);
@@ -703,7 +774,7 @@ function playBass(engine, {
 }) {
   const { context } = engine;
   duration = patchDuration(engine, duration);
-  frequency = patchFrequency(engine, frequency);
+  frequency = patchNoteFrequency(engine, frequency);
   const filter = context.createBiquadFilter();
   const voiceGain = context.createGain();
   const saw = context.createOscillator();
@@ -744,7 +815,7 @@ function triggerPump(engine, start, effects) {
 function playFmPluck(engine, { start, frequency = 330, duration = 0.38, level = 0.22, output, velocity = 1 }) {
   const { context } = engine;
   duration = patchDuration(engine, duration);
-  frequency = patchFrequency(engine, frequency);
+  frequency = patchNoteFrequency(engine, frequency);
   const carrier = context.createOscillator();
   const modulator = context.createOscillator();
   const modulationDepth = context.createGain();
@@ -806,10 +877,10 @@ function playSiren(engine, { start, duration = 0.72, level = 0.13, output = engi
   const gains = oscillators.map(() => context.createGain());
   oscillators.forEach((oscillator, index) => {
     oscillator.type = patchOscillator(engine, "triangle");
-    oscillator.frequency.setValueAtTime(patchFrequency(engine, 410 + index * 9), start);
-    oscillator.frequency.exponentialRampToValueAtTime(patchFrequency(engine, 880 + index * 12), start + duration * 0.33);
-    oscillator.frequency.exponentialRampToValueAtTime(patchFrequency(engine, 420 + index * 10), start + duration * 0.68);
-    oscillator.frequency.exponentialRampToValueAtTime(patchFrequency(engine, 760 + index * 14), start + duration);
+    oscillator.frequency.setValueAtTime(patchNoteFrequency(engine, 410 + index * 9), start);
+    oscillator.frequency.exponentialRampToValueAtTime(patchNoteFrequency(engine, 880 + index * 12), start + duration * 0.33);
+    oscillator.frequency.exponentialRampToValueAtTime(patchNoteFrequency(engine, 420 + index * 10), start + duration * 0.68);
+    oscillator.frequency.exponentialRampToValueAtTime(patchNoteFrequency(engine, 760 + index * 14), start + duration);
     envelope(gains[index].gain, start, level * velocity / 2, 0.0001, 0.018, duration);
     oscillator.connect(gains[index]);
     gains[index].connect(output);
@@ -822,10 +893,13 @@ function playSiren(engine, { start, duration = 0.72, level = 0.13, output = engi
   };
 }
 
-function synthesizeVoice(engine, name, { when, velocity = 1, output, effects = state.effects } = {}) {
+function synthesizeVoice(engine, name, {
+  when, velocity = 1, output, effects = state.effects, pitchOffset = 0,
+} = {}) {
   const start = when ?? engine.context.currentTime + 0.008;
   const patch = state.soundPatches[name] || DEFAULT_SOUND_PATCH;
   engine.currentVoicePatch = patch;
+  engine.currentPitchOffset = pitchOffset;
   const destination = getVoicePatchOutput(engine, name, output || engine.liveBus, patch);
 
   switch (name) {
@@ -1213,7 +1287,12 @@ function scheduleLookahead() {
       TRACKS.forEach((track, trackIndex) => {
         if (state.mutes[trackIndex] || !state.pattern[trackIndex][step]) return;
         const velocity = state.accents[trackIndex][step] ? 1.28 : 1;
-        synthesizeVoice(audio, state.trackVoices[trackIndex], { when: eventTime, velocity, output: runBus });
+        synthesizeVoice(audio, state.trackVoices[trackIndex], {
+          when: eventTime,
+          velocity,
+          output: runBus,
+          pitchOffset: noteSemitoneOffset(trackIndex, step),
+        });
       });
       visualEvents.push({ time: eventTime, step });
     }
@@ -1293,21 +1372,113 @@ function toggleLoopPad() {
   else if (!playing) stopTransport();
 }
 
+function syncNoteSelect(select, trackIndex, step) {
+  const tabIndex = select.tabIndex;
+  const options = [];
+  for (let noteIndex = NOTE_INDEX_MIN; noteIndex <= NOTE_INDEX_MAX; noteIndex += 1) {
+    const option = document.createElement("option");
+    option.value = String(noteIndex);
+    option.textContent = noteName(trackIndex, noteIndex);
+    options.push(option);
+  }
+  select.replaceChildren(...options);
+  select.value = String(state.notes[trackIndex][step]);
+  select.tabIndex = tabIndex;
+  select.setAttribute("aria-label", `Nota de ${trackSoundName(trackIndex)}, paso ${step + 1}`);
+}
+
+function syncNoteControls() {
+  document.querySelectorAll(".track-note-select").forEach((select) => {
+    syncNoteSelect(select, Number(select.dataset.track), Number(select.dataset.step));
+  });
+  document.querySelectorAll(".track-note-label").forEach((label) => {
+    label.textContent = `NOTAS · ${KEY_NAMES[state.key]} ${SCALE_NAMES[state.scale]}`;
+  });
+}
+
+function setRovingStepButton(button) {
+  stepButtons.forEach((candidate) => {
+    candidate.tabIndex = candidate === button ? 0 : -1;
+  });
+}
+
+function handleStepButtonKeydown(event, trackIndex, step, button) {
+  let nextTrack = trackIndex;
+  let nextStep = step;
+  switch (event.key) {
+    case "ArrowLeft":
+      nextStep = Math.max(0, step - 1);
+      break;
+    case "ArrowRight":
+      nextStep = Math.min(state.stepCount - 1, step + 1);
+      break;
+    case "ArrowUp":
+      nextTrack = Math.max(0, trackIndex - 1);
+      break;
+    case "ArrowDown":
+      nextTrack = Math.min(TRACKS.length - 1, trackIndex + 1);
+      break;
+    case "Enter":
+    case " ":
+      if (!event.repeat) {
+        event.preventDefault();
+        toggleStep(trackIndex, step, button);
+      }
+      return;
+    default:
+      return;
+  }
+
+  event.preventDefault();
+  if (nextTrack === trackIndex && nextStep === step) return;
+  const target = stepButtons[nextTrack * state.stepCount + nextStep];
+  if (!target) return;
+  button.tabIndex = -1;
+  target.tabIndex = 0;
+  target.focus();
+}
+
+function handleNoteSelectKeydown(event, trackIndex, step, select) {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+  event.preventDefault();
+  const direction = event.key === "ArrowLeft" ? -1 : 1;
+  const nextStep = clamp(step + direction, 0, state.stepCount - 1);
+  if (nextStep === step) return;
+  const target = document.querySelector(
+    `.track-note-select[data-track="${trackIndex}"][data-step="${nextStep}"]`,
+  );
+  if (!target) return;
+  select.tabIndex = -1;
+  target.tabIndex = 0;
+  target.focus();
+}
+
 function buildSequencer() {
   const root = document.querySelector("#sequencer");
   stepButtons.length = 0;
   root.replaceChildren();
   root.style.setProperty("--step-count", String(state.stepCount));
   root.style.minWidth = `${262 + state.stepCount * 48}px`;
+  root.setAttribute("aria-rowcount", String(TRACKS.length + 1));
+  root.setAttribute("aria-colcount", String(state.stepCount + 2));
   const heading = document.createElement("div");
   heading.className = "step-header";
+  heading.setAttribute("role", "row");
+  heading.setAttribute("aria-rowindex", "1");
   heading.innerHTML = '<div class="step-header-label">PISTA / MUTE</div><div class="step-header-voice">SONIDO</div>';
+  heading.querySelector(".step-header-label").setAttribute("role", "columnheader");
+  heading.querySelector(".step-header-label").setAttribute("aria-colindex", "1");
+  heading.querySelector(".step-header-voice").setAttribute("role", "columnheader");
+  heading.querySelector(".step-header-voice").setAttribute("aria-colindex", "2");
   const numbers = document.createElement("div");
   numbers.className = "step-grid step-numbers";
+  numbers.setAttribute("role", "presentation");
   for (let step = 0; step < state.stepCount; step += 1) {
     const number = document.createElement("span");
     number.className = `step-number${step % 4 === 0 ? " beat-start" : ""}`;
     number.textContent = String(step + 1).padStart(2, "0");
+    number.setAttribute("role", "columnheader");
+    number.setAttribute("aria-colindex", String(step + 3));
     numbers.append(number);
   }
   heading.append(numbers);
@@ -1316,9 +1487,13 @@ function buildSequencer() {
   TRACKS.forEach((track, trackIndex) => {
     const row = document.createElement("div");
     row.className = "track-row";
+    if (NOTE_TRACK_IDS.has(track.id)) row.classList.add("has-note-row");
     row.setAttribute("role", "row");
+    row.setAttribute("aria-rowindex", String(trackIndex + 2));
     const control = document.createElement("div");
     control.className = "track-control";
+    control.setAttribute("role", "rowheader");
+    control.setAttribute("aria-colindex", "1");
     const name = document.createElement("span");
     name.className = `track-name ${track.color}`;
     name.textContent = trackSoundName(trackIndex);
@@ -1338,6 +1513,11 @@ function buildSequencer() {
     });
     mute.classList.toggle("muted", state.mutes[trackIndex]);
     control.append(name, mute);
+
+    const voiceCell = document.createElement("div");
+    voiceCell.className = "track-voice-cell";
+    voiceCell.setAttribute("role", "gridcell");
+    voiceCell.setAttribute("aria-colindex", "2");
     const voiceSelect = document.createElement("select");
     voiceSelect.className = "track-voice";
     voiceSelect.setAttribute("aria-label", `Sonido de pista ${name.textContent}`);
@@ -1354,6 +1534,7 @@ function buildSequencer() {
       voiceSelect.append(group);
     });
     voiceSelect.value = state.trackVoices[trackIndex];
+    voiceCell.append(voiceSelect);
     voiceSelect.addEventListener("change", () => {
       state.trackVoices[trackIndex] = voiceSelect.value;
       name.textContent = trackSoundName(trackIndex);
@@ -1363,13 +1544,16 @@ function buildSequencer() {
       for (let step = 0; step < state.stepCount; step += 1) {
         updateStepButton(stepButtons[trackIndex * state.stepCount + step], trackIndex, step);
       }
+      document.querySelectorAll(`.track-note-select[data-track="${trackIndex}"]`).forEach((select) => {
+        syncNoteSelect(select, trackIndex, Number(select.dataset.step));
+      });
       markCustom();
       saveState();
     });
+
     const grid = document.createElement("div");
     grid.className = "step-grid";
     grid.setAttribute("role", "presentation");
-
     for (let step = 0; step < state.stepCount; step += 1) {
       const button = document.createElement("button");
       button.type = "button";
@@ -1378,8 +1562,10 @@ function buildSequencer() {
       button.dataset.track = String(trackIndex);
       button.dataset.step = String(step);
       button.setAttribute("role", "gridcell");
-      button.setAttribute("aria-label", `${track.name}, paso ${step + 1}`);
+      button.setAttribute("aria-colindex", String(step + 3));
+      button.tabIndex = stepButtons.length === 0 ? 0 : -1;
       button.addEventListener("pointerdown", (event) => {
+        setRovingStepButton(button);
         button.setPointerCapture?.(event.pointerId);
         const release = (releaseEvent) => {
           button.removeEventListener("pointerup", release);
@@ -1389,19 +1575,50 @@ function buildSequencer() {
         button.addEventListener("pointerup", release);
         button.addEventListener("pointercancel", release);
       });
-      button.addEventListener("keydown", (event) => {
-        if ((event.key === "Enter" || event.key === " ") && !event.repeat) {
-          event.preventDefault();
-          toggleStep(trackIndex, step, button);
-        }
-      });
+      button.addEventListener("focus", () => setRovingStepButton(button));
+      button.addEventListener("keydown", (event) => handleStepButtonKeydown(event, trackIndex, step, button));
       stepButtons.push(button);
       grid.append(button);
       updateStepButton(button, trackIndex, step);
     }
-    row.append(control, voiceSelect, grid);
+    row.append(control, voiceCell, grid);
+    if (NOTE_TRACK_IDS.has(track.id)) {
+      const noteLabel = document.createElement("div");
+      noteLabel.className = "track-note-label";
+      noteLabel.setAttribute("aria-hidden", "true");
+      const noteGrid = document.createElement("div");
+      noteGrid.className = "step-grid track-note-grid";
+      noteGrid.setAttribute("role", "presentation");
+      for (let step = 0; step < state.stepCount; step += 1) {
+        const cell = document.createElement("div");
+        cell.className = "track-note-cell";
+        const select = document.createElement("select");
+        select.className = "track-note-select";
+        select.dataset.track = String(trackIndex);
+        select.dataset.step = String(step);
+        select.tabIndex = step === 0 ? 0 : -1;
+        syncNoteSelect(select, trackIndex, step);
+        select.addEventListener("change", () => {
+          state.notes[trackIndex][step] = Number(select.value);
+          markCustom();
+          saveState();
+        });
+        select.addEventListener("focus", () => {
+          document.querySelectorAll(`.track-note-select[data-track="${trackIndex}"]`).forEach((candidate) => {
+            candidate.tabIndex = candidate === select ? 0 : -1;
+          });
+        });
+        select.addEventListener("keydown", (event) => {
+          handleNoteSelectKeydown(event, trackIndex, step, select);
+        });
+        cell.append(select);
+        noteGrid.append(cell);
+      }
+      row.append(noteLabel, noteGrid);
+    }
     root.append(row);
   });
+  syncNoteControls();
 }
 
 function toggleStep(trackIndex, step, button) {
@@ -1599,6 +1816,8 @@ function syncControls() {
   document.querySelector("#preset").value = state.preset;
   document.querySelector("#step-count").value = String(state.stepCount);
   document.querySelector("#step-count-value").textContent = String(state.stepCount);
+  document.querySelector("#key").value = String(state.key);
+  document.querySelector("#scale").value = state.scale;
   document.querySelector("#bpm").value = String(state.bpm);
   document.querySelector("#bpm-value").textContent = String(state.bpm);
   document.querySelector("#swing").value = String(state.swing);
@@ -1784,6 +2003,7 @@ async function exportPatternWav() {
           velocity: state.accents[trackIndex][step] ? 1.28 : 1,
           output,
           effects: state.effects,
+          pitchOffset: noteSemitoneOffset(trackIndex, step),
         });
       });
       if (loopActive) scheduleLoopStep(step, when, output, engine);
@@ -1854,6 +2074,18 @@ document.querySelectorAll(".pad-bank-button").forEach((button) => {
 document.querySelector("#play-toggle").addEventListener("click", startTransport);
 document.querySelector("#stop").addEventListener("click", stopTransport);
 document.querySelector("#step-count").addEventListener("change", (event) => setStepCount(event.currentTarget.value));
+document.querySelector("#key").addEventListener("change", (event) => {
+  state.key = Number(event.currentTarget.value);
+  syncNoteControls();
+  markCustom();
+  saveState();
+});
+document.querySelector("#scale").addEventListener("change", (event) => {
+  state.scale = event.currentTarget.value;
+  syncNoteControls();
+  markCustom();
+  saveState();
+});
 document.querySelector("#randomize-pattern").addEventListener("click", randomizePattern);
 document.querySelector("#clear-pattern").addEventListener("click", () => {
   state.pattern = TRACKS.map(() => Array(MAX_STEP_COUNT).fill(false));

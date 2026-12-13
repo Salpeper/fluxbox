@@ -11,8 +11,8 @@
     <link rel="apple-touch-icon" href="./apple-touch-icon.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <title>FLUXBOX FB-2084 — Groove system</title>
-    <link rel="stylesheet" href="./styles.css?v=13">
-    <script type="module" src="./app.js?v=13"></script>
+    <link rel="stylesheet" href="./styles.css?v=14">
+    <script type="module" src="./app.js?v=14"></script>
   </head>
   <body>
     <main class="machine" aria-label="FLUXBOX FB-2084 groovebox">
@@ -116,6 +116,33 @@
                 <option value="32">32 PASOS</option>
                 <option value="64">64 PASOS</option>
               </select>
+            </label>
+            <label class="step-length-control" for="key">
+                <span>TONO</span>
+                <select id="key" aria-label="Tonalidad de las notas">
+                  <option value="0">C</option>
+                  <option value="1">C♯</option>
+                  <option value="2">D</option>
+                  <option value="3">D♯</option>
+                  <option value="4">E</option>
+                  <option value="5">F</option>
+                  <option value="6">F♯</option>
+                  <option value="7">G</option>
+                  <option value="8">G♯</option>
+                  <option value="9">A</option>
+                  <option value="10">A♯</option>
+                  <option value="11">B</option>
+                </select>
+            </label>
+            <label class="step-length-control" for="scale">
+                <span>ESCALA</span>
+                <select id="scale" aria-label="Escala musical">
+                  <option value="major">MAYOR</option>
+                  <option value="minor">MENOR</option>
+                  <option value="dorian">DÓRICO</option>
+                  <option value="mixolydian">MIXOLIDIO</option>
+                  <option value="phrygian">FRIGIO</option>
+                </select>
             </label>
             <div class="sequence-legend"><span><i class="legend-on"></i>ACTIVO</span><span><i class="legend-accent"></i>ACENTO</span></div>
             <button class="randomize-button" id="randomize-pattern" type="button">ALEATORIO</button>
